@@ -58,14 +58,12 @@ export type DevEnvContext = {
 	/** Injected NeonApi adapter (tests). Production builds it from `apiKey`. */
 	api?: NeonApi;
 	/**
-	 * Env source layered under `process.env` when resolving the branch env. Lets callers
-	 * supply already-persisted values (e.g. the existing `.env` for `env pull`) so credential
-	 * secrets — Neon Auth keys and the platform default (or minted fallback) `api_token` /
-	 * `s3_secret_access_key` — are **reused** rather than re-revealed or re-minted on every
-	 * run. See {@link fetchEnvReusingSecrets}, which verifies them against the branch before
-	 * keeping them.
+	 * Env source for the credentials to keep and for values the API can't report, such as the
+	 * existing `.env` for `env pull`. See {@link fetchEnvReusingSecrets}.
 	 */
 	env?: NodeJS.ProcessEnv;
+	/** Every env file, when `env` combines several. */
+	envFiles?: readonly NodeJS.ProcessEnv[];
 	/**
 	 * Resolve env for exactly these services, ignoring any `neon.ts`. This is
 	 * `env pull --service`: an explicit selection is the user overriding the policy, so the
@@ -1299,6 +1297,7 @@ const fetchAndProject = async (
 		branch: ctx.branchId as string,
 		...apiOptions(ctx),
 		...(ctx.env ? { env: ctx.env } : {}),
+		...(ctx.envFiles ? { envFiles: ctx.envFiles } : {}),
 		...(ctx.roleName ? { roleName: ctx.roleName } : {}),
 		...(ctx.databaseName ? { databaseName: ctx.databaseName } : {}),
 		...(opts.keys ? { keys: opts.keys } : {}),

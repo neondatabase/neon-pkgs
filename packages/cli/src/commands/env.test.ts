@@ -2593,21 +2593,41 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 		}
 	});
 
-	it("names the pull's target in the command that replaces the AWS_* variables", async () => {
+	it.each([
+		["--file", { file: join("my app", ".env.local") }],
+		["--context-file", { contextFile: join("my app", ".neon") }],
+	])("prints a command that replaces the AWS_* variables in the file that %s named", async (_, flags) => {
 		mkdirSync(join(cwd, "my app"));
-		const file = join("my app", ".env.local");
-		writeFileSync(join(cwd, file), "AWS_PROFILE=work\n");
-		const props = { ...baseProps(realtimeStorageApi(), cwd), file };
+		const file = join(cwd, "my app", ".env.local");
+		writeFileSync(file, "AWS_PROFILE=work\n");
+		const api = realtimeStorageApi();
+		const props = {
+			...baseProps(api, cwd),
+			...flags,
+			...("contextFile" in flags
+				? { contextFile: join(cwd, flags.contextFile) }
+				: {}),
+		};
 
 		const logged = await captureLog(async () => {
-			await pull(props, { implyAiGateway: true });
+			await pull(props, { bundled: true });
 		});
 
-		expect(logged).toContain(
-			`env pull -s object-storage --project-id ${PROJECT_ID} --branch ${BRANCH_ID} --file 'my app/.env.local'\``,
+		const printed = /Use `neon env (pull [^`]+)` to replace them/.exec(
+			stripAnsi(logged),
+		)?.[1];
+		expect(printed).toBe(
+			`pull -s object-storage --project-id ${PROJECT_ID} --branch ${BRANCH_ID} --file 'my app/.env.local'`,
 		);
-		await pull({ ...props, services: ["object-storage"] });
-		expect(readEnvFile(join(cwd, file)).AWS_ENDPOINT_URL_S3).toBe(
+		await builder(yargs().exitProcess(false)).parseAsync(
+			[
+				...(printed ?? "").split(" --file ")[0].split(" "),
+				"--file",
+				"my app/.env.local",
+			],
+			baseProps(api, cwd),
+		);
+		expect(readEnvFile(file).AWS_ENDPOINT_URL_S3).toBe(
 			`https://${BRANCH_ID}.storage.fake.neon.tech`,
 		);
 	});
@@ -3543,6 +3563,38 @@ describe("env pull with envFiles in neon.ts", () => {
 			(file) => readEnvFile(join(cwd, file)).AWS_ACCESS_KEY_ID,
 		);
 		expect(keyIds).toEqual(Array(3).fill("cred-fake-0001"));
+	});
+
+	it.each([
+		["first", 0],
+		["second", 1],
+	])("uses the only working key, which is in the %s file, instead of creating one", async (_, working) => {
+		writePolicy(
+			'buckets: { assets: {} }, envFiles: ["apps/web/.env.local", "apps/api/.env.local"]',
+		);
+		const files = ["apps/web/.env.local", "apps/api/.env.local"].map(
+			(file) => join(cwd, file),
+		);
+		const api = new StorageNeonApi();
+		await api.createCredential(PROJECT_ID, BRANCH_ID, {
+			name: "app",
+			scopes: ["storage:read", "storage:write"],
+			principalType: "user",
+		});
+		files.forEach((file, index) => {
+			const id = index === working ? "cred-fake-0001" : "cred-stale";
+			writeFileSync(
+				file,
+				`AWS_ACCESS_KEY_ID=${id}\nAWS_SECRET_ACCESS_KEY=saved\nAWS_ENDPOINT_URL_S3=https://${BRANCH_ID}.storage.fake.neon.tech\n`,
+			);
+		});
+
+		await pull(baseProps(api, cwd));
+
+		expect(api.createCalls).toBe(1);
+		for (const file of files) {
+			expect(readEnvFile(file).AWS_ACCESS_KEY_ID).toBe("cred-fake-0001");
+		}
 	});
 
 	it("never pairs one file's storage key id with another file's secret", async () => {

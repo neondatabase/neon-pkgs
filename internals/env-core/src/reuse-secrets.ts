@@ -74,6 +74,8 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		 * `.env` file, typically. Defaults to `process.env`.
 		 */
 		env?: NodeJS.ProcessEnv;
+		/** Env files whose credentials are tried after those of `env`, before any other. */
+		envFiles?: readonly NodeJS.ProcessEnv[];
 		/**
 		 * Resolve only these OS-level env vars. Omit for every key the policy enables.
 		 * Reading and minting credentials is scoped to this same selection.
@@ -90,6 +92,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 ): Promise<ReusedBranchEnv> {
 	const {
 		env: source = process.env,
+		envFiles = [],
 		keys: requestedKeys,
 		omitKeys = [],
 		resolvedBranch,
@@ -122,7 +125,12 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 				].filter(isSelected);
 	const fetched = await fetchEnvKeysState(
 		config,
-		{ ...fetchOptions, api, omitKeys, saved: savedSecrets(source) },
+		{
+			...fetchOptions,
+			api,
+			omitKeys,
+			saved: [source, ...envFiles].map(savedSecrets),
+		},
 		fetchKeys,
 		{ branch, desired },
 	);

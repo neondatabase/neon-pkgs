@@ -246,9 +246,11 @@ export const resolveHookEnv = async (
 			config,
 			{
 				...options,
-				saved: savedSecrets(
-					written ? readEnvFile(written.file) : process.env,
-				),
+				saved: [
+					savedSecrets(
+						written ? readEnvFile(written.file) : process.env,
+					),
+				],
 				createCredentials: pulled.status !== "failed",
 				onCredentialError: (service, error) => {
 					log.warning(

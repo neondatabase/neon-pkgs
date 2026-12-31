@@ -95,8 +95,8 @@ export const formatPulledEnv = (
 	/** The cwd, or the neon.ts directory when the files come from `envFiles`. */
 	relativeTo: string,
 	branch?: ResolvedBranchRef,
-	/** The flags of the pull that the commands named here need to act on the same target. */
-	targetFlags = "",
+	/** The command that writes Object Storage over the AWS_* variables this pull left alone. */
+	replaceAwsCommand = `${getCliName()} env pull -s object-storage`,
 ): string => {
 	const created = new Set(outcome.credential?.created ?? []);
 	const count = outcome.written.length;
@@ -145,7 +145,7 @@ export const formatPulledEnv = (
 			row(
 				"Not pulled",
 				`Object Storage, to keep the AWS_* variables already in ${files.map(pathOf).join(", ")}. ` +
-					`Use \`${getCliName()} env pull -s object-storage${targetFlags}\` to replace them.`,
+					`Use \`${replaceAwsCommand}\` to replace them.`,
 			),
 		);
 	}

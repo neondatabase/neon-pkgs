@@ -62,8 +62,8 @@ export const resolveEnvFilePath = (
  * The files `env pull` writes: `--file`, else every `envFiles` entry resolved for the
  * branch (relative to `neonTs`, already checked to stay inside its directory), else
  * {@link resolveEnvFilePath}'s default. `root` is the neon.ts directory when the files
- * come from `envFiles`. Fails before anything is resolved or minted when an entry cannot
- * be written, since a pull may revoke the credential the files held.
+ * come from `envFiles`. Fails before anything is resolved or created when an entry cannot
+ * be written.
  */
 export const resolveEnvFileTargets = (
 	location: ProjectLocation & { cwd: string },

@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { relative } from "node:path";
 import {
 	type BranchTarget,
 	type LoadedConfig,
@@ -25,6 +26,7 @@ import {
 import {
 	mergeEnvFile,
 	readEnvFile,
+	resolveEnvFilePath,
 	resolveEnvFileTargets,
 } from "../env_file.js";
 import {
@@ -47,13 +49,12 @@ import {
 } from "../neon_services.js";
 import type { BranchScopeProps } from "../types.js";
 import { warnAiGateway } from "../utils/ai_gateway_notice.js";
-import { getCliName } from "../utils/cli_name.js";
+import { commandLine, type FlagPairs, getCliName } from "../utils/cli_name.js";
 import {
 	fillSingleProject,
 	type ResolvedBranchRef,
 	resolveBranchRef,
 } from "../utils/enrichers.js";
-import { shellQuote } from "../utils/shell_quote.js";
 import {
 	displayPath,
 	formatPulledEnv,
@@ -449,6 +450,7 @@ export const pull = async (
 		projectId: props.projectId,
 		branchId,
 		env: withEnvFile(process.env, existingEnv),
+		envFiles: targets.map((target) => target.env),
 		...(policy !== undefined ? { policy: policy?.config ?? null } : {}),
 		...(props.services !== undefined ? { services: props.services } : {}),
 		...(props.optionalServices !== undefined
@@ -576,19 +578,29 @@ export const pull = async (
 	// stderr, like the log lines it replaces: commands that bundle a pull (`config apply -o json`,
 	// `claim create -o yaml`) print machine-readable output on stdout.
 	const displayBase = listedFrom ?? cwd;
-	const branchFlags = ` --project-id ${props.projectId} --branch ${branchId}`;
-	const fileFlag =
-		props.file !== undefined ? ` --file ${shellQuote(props.file)}` : "";
+	const branchFlags: FlagPairs = [
+		["--project-id", props.projectId],
+		["--branch", branchId],
+	];
+	// From cwd, a pull without flags finds the linked branch and this file. --file and
+	// --context-file can have named others.
+	const [target] = targetFiles;
+	const isFoundFromCwd = target === resolveEnvFilePath({ cwd });
 	process.stderr.write(
 		formatPulledEnv(
 			outcome,
 			displayBase,
 			namedBranch,
-			// A bundled pull reads the linked branch, which is the default.
-			`${opts.bundled ? "" : branchFlags}${fileFlag}`,
+			commandLine("env pull -s object-storage", [
+				...(opts.bundled && isFoundFromCwd ? [] : branchFlags),
+				["--file", isFoundFromCwd ? undefined : relative(cwd, target)],
+			]),
 		),
 	);
-	const retry = `${getCliName()} env pull${branchFlags}${fileFlag}`;
+	const retry = commandLine("env pull", [
+		...branchFlags,
+		["--file", props.file],
+	]);
 	for (const { file, staleStorage } of files) {
 		if (staleStorage === undefined) continue;
 		log.warning(

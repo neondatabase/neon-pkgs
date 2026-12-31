@@ -874,8 +874,8 @@ export type FetchEnvKeysOptions = FetchEnvOptions & {
 	omitKeys?: readonly string[];
 	/** Fail when a Realtime change is still pending after this long. Omit to wait for it. */
 	realtimeTimeoutMs?: number;
-	/** Secrets the caller holds. Each is kept while the credential it names works. */
-	saved?: SavedSecrets;
+	/** Secrets the caller holds, by env source. The first whose credential works is kept. */
+	saved?: readonly SavedSecrets[];
 	/** `false` fails instead of creating a credential when no existing one can be read. */
 	createCredentials?: boolean;
 	/** Called instead of failing for a service without a credential. Its secrets are left out. */
@@ -1163,7 +1163,7 @@ export async function fetchEnvKeysState(
 					projectId,
 					branchId: branch.id,
 					branchName: branch.name,
-					saved: options.saved,
+					saved: options.saved ?? [],
 					create: options.createCredentials ?? true,
 					onError: options.onCredentialError,
 					scopes: previewCredentialScopes(desired.preview, {
@@ -1401,7 +1401,7 @@ async function resolveBranchCredentialSecrets(args: {
 	branchId: string;
 	branchName: string;
 	scopes: CredentialScope[];
-	saved: SavedSecrets | undefined;
+	saved: readonly SavedSecrets[];
 	create: boolean;
 	onError: OnCredentialError | undefined;
 }): Promise<SavedSecrets & { created: string[] }> {
@@ -1422,55 +1422,65 @@ async function resolveBranchCredentialSecrets(args: {
 		reveals.set(tokenId, read);
 		return read;
 	};
+	const heldBy = {
+		storage: (secrets: SavedSecrets, meta: NeonCredentialMeta) =>
+			meta.tokenId === secrets.accessKeyId,
+		aiGateway: (secrets: SavedSecrets, meta: NeonCredentialMeta) =>
+			meta.tokenIdShort === gatewayTokenIdShort(secrets.apiToken),
+	};
 	const find = async (
+		service: "storage" | "aiGateway",
 		scopes: readonly CredentialScope[],
 		defaultName: string,
-		held: {
-			isFrom: (meta: NeonCredentialMeta) => boolean;
-			secret: string;
-			/** The credential held for the other service can cover this one too. */
-			isFromOther: (meta: NeonCredentialMeta) => boolean;
-		},
-		secretOf: (revealed: NeonCredentialReveal) => string,
+		secretOf: (secrets: {
+			s3SecretAccessKey: string;
+			apiToken: string;
+		}) => string,
 	): Promise<{ tokenId: string; secret: string } | null> => {
 		const usable = (await listed).filter(
 			(meta) =>
 				isLiveCredential(meta, now) &&
 				credentialScopesSatisfied(meta.scopes, scopes),
 		);
-		const own = usable.find(held.isFrom);
-		for (const meta of [
-			own,
-			usable.find((candidate) => candidate.name === defaultName),
+		const read = async (tokenId: string) => {
+			const revealed = await reveal(tokenId);
+			return revealed && { tokenId, secret: secretOf(revealed) };
+		};
+		for (const secrets of saved) {
+			const meta = usable.find((one) => heldBy[service](secrets, one));
+			if (!meta) continue;
+			// Read again, because rotating a credential changes its secret and keeps its id.
+			const current = await read(meta.tokenId);
+			if (current) return current;
+			const secret = secretOf({
+				s3SecretAccessKey: secrets.secretAccessKey,
+				apiToken: secrets.apiToken,
+			});
+			if (secret !== "") return { tokenId: meta.tokenId, secret };
+		}
+		const other = service === "storage" ? "aiGateway" : "storage";
+		for (const { tokenId } of [
+			...usable.filter(({ name }) => name === defaultName),
 			...usable
 				.filter(
-					(candidate) =>
-						candidate.principalType === "user" &&
-						candidate.name?.startsWith(CREDENTIAL_NAME_PREFIX),
+					({ name, principalType }) =>
+						principalType === "user" &&
+						name?.startsWith(CREDENTIAL_NAME_PREFIX),
 				)
 				.sort(
 					(a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
 				),
-			usable.find(held.isFromOther),
+			// A credential held for the other service can cover this one too.
+			...usable.filter((meta) =>
+				saved.some((secrets) => heldBy[other](secrets, meta)),
+			),
 		]) {
-			if (meta === undefined) continue;
-			const { tokenId } = meta;
-			// Also for the credential the caller holds: rotating one changes its secret and
-			// keeps its id.
-			const revealed = await reveal(tokenId);
-			if (revealed) return { tokenId, secret: secretOf(revealed) };
-			if (meta === own && held.secret !== "") {
-				return { tokenId, secret: held.secret };
-			}
+			const current = await read(tokenId);
+			if (current) return current;
 		}
 		return null;
 	};
 
-	const heldTokenId = gatewayTokenIdShort(saved?.apiToken ?? "");
-	const isGatewayToken = (meta: NeonCredentialMeta): boolean =>
-		meta.tokenIdShort === heldTokenId;
-	const isStorageKey = (meta: NeonCredentialMeta): boolean =>
-		meta.tokenId === saved?.accessKeyId;
 	const needsStorage = args.scopes.includes("storage:read");
 	const needsGateway = args.scopes.includes("ai_gateway:invoke");
 	// The two are independent, so they run together; storage is awaited first so its error is
@@ -1478,28 +1488,20 @@ async function resolveBranchCredentialSecrets(args: {
 	const storageRead = started(async () =>
 		needsStorage
 			? await find(
+					"storage",
 					["storage:read", "storage:write"],
 					DEFAULT_OBJECT_STORAGE_CREDENTIAL_NAME,
-					{
-						isFrom: isStorageKey,
-						secret: saved?.secretAccessKey ?? "",
-						isFromOther: isGatewayToken,
-					},
-					(revealed) => revealed.s3SecretAccessKey,
+					({ s3SecretAccessKey }) => s3SecretAccessKey,
 				)
 			: null,
 	);
 	const gatewayRead = started(async () =>
 		needsGateway
 			? await find(
+					"aiGateway",
 					["ai_gateway:invoke"],
 					DEFAULT_AI_GATEWAY_CREDENTIAL_NAME,
-					{
-						isFrom: isGatewayToken,
-						secret: saved?.apiToken ?? "",
-						isFromOther: isStorageKey,
-					},
-					(revealed) => revealed.apiToken,
+					({ apiToken }) => apiToken,
 				)
 			: null,
 	);
