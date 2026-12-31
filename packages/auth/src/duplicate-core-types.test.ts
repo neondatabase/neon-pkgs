@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 const installed = path.join(packageRoot, "node_modules");
@@ -28,7 +28,10 @@ const link = (target: string, at: string) => {
  * `@better-auth/core`, as pnpm and Yarn install it when the two packages see
  * different versions of its peer dependencies.
  */
-const createAppWithTwoCores = (app: string) => {
+const createAppWithTwoCores = () => {
+	const app = realpathSync(
+		mkdtempSync(path.join(tmpdir(), "neon-auth-types-")),
+	);
 	const appModules = path.join(app, "node_modules");
 	const neonAuth = path.join(appModules, "@neon", "auth");
 	const neonAuthModules = path.join(neonAuth, "node_modules");
@@ -83,42 +86,29 @@ const createAppWithTwoCores = (app: string) => {
 			files: checks,
 		}),
 	);
+	return app;
 };
 
-const typeCheck = (app: string): string => {
-	try {
-		execFileSync(
-			process.execPath,
-			[path.join(installed, "typescript", "bin", "tsc"), "-p", app],
-			{ encoding: "utf8", stdio: "pipe" },
-		);
-		return "";
-	} catch (error) {
-		if (error instanceof Error && "stdout" in error) {
-			return String(error.stdout);
-		}
-		throw error;
-	}
-};
+const typeCheck = (app: string) =>
+	execFileSync(
+		process.execPath,
+		[path.join(installed, "typescript", "bin", "tsc"), "-p", app],
+		// tsc prints type errors to stdout, which a thrown error doesn't show.
+		{ stdio: "inherit" },
+	);
 
 describe("@neon/auth declarations", () => {
-	let app: string | undefined;
-
-	afterEach(() => {
-		if (app) rmSync(app, { recursive: true, force: true });
-	});
-
 	it("keep the client types when @better-auth/core is installed twice", () => {
 		if (!existsSync(path.join(packageRoot, "dist", "index.d.ts"))) {
 			throw new Error(
 				"No dist. Run `pnpm --filter @neon/auth build` before this test.",
 			);
 		}
-		app = realpathSync(
-			mkdtempSync(path.join(tmpdir(), "neon-auth-types-")),
-		);
-		createAppWithTwoCores(app);
-
-		expect(typeCheck(app)).toBe("");
+		const app = createAppWithTwoCores();
+		try {
+			expect(() => typeCheck(app)).not.toThrow();
+		} finally {
+			rmSync(app, { recursive: true, force: true });
+		}
 	}, 60_000);
 });
