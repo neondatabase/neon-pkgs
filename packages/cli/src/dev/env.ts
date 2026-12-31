@@ -385,11 +385,12 @@ const resolveClaimablePolicyEnv = async (
 		},
 		{ projectId, branchId },
 	);
-	return await resolveClaimableServicesSequentially(
+	const resolved = await resolveClaimableServicesSequentially(
 		ctx,
 		["postgres", ...declared],
 		omitted.keys,
 	);
+	return { ...resolved, vars: { ...resolved.vars, ...omitted.vars } };
 };
 
 const resolveClaimableNeonEnvVars = async (
@@ -494,8 +495,13 @@ export const resolveNeonEnvVars = async (
 				branchId: ctx.branchId,
 			}),
 		]);
-		const incomplete =
-			omitted.skipped.length > 0 ? { skipped: omitted.skipped } : {};
+		const withOmitted = (
+			resolved: ResolvedNeonEnvVars,
+		): ResolvedNeonEnvVars => ({
+			...resolved,
+			vars: { ...resolved.vars, ...omitted.vars },
+			...(omitted.skipped.length > 0 ? { skipped: omitted.skipped } : {}),
+		});
 		if (undeployed.length === 0) {
 			const resolved = await fetchAndProject(
 				withServices(config, omitted.enabled),
@@ -511,7 +517,7 @@ export const resolveNeonEnvVars = async (
 						: {}),
 				},
 			);
-			return { ...resolved, ...incomplete };
+			return withOmitted(resolved);
 		}
 		if (!ctx.skipUndeployed) {
 			throwPolicyMissingOnBranch(undeployed.join(", "), ctx.branchId);
@@ -527,7 +533,7 @@ export const resolveNeonEnvVars = async (
 			],
 			omitted.keys,
 		);
-		return { ...resolved, ...incomplete, undeployed };
+		return { ...withOmitted(resolved), undeployed };
 	}
 
 	if (ctx.projectId && ctx.branchId) {
@@ -596,6 +602,8 @@ const omittedServicesInUse = async (
 ): Promise<{
 	enabled: OmittableService[];
 	keys: EnvPullKey[];
+	/** Values in use that are still right, but that `fetchEnv` would not pick. */
+	vars: Record<string, string>;
 	skipped: NeonService[];
 }> => {
 	const keysInUse = ctx.keysInUse ?? [];
@@ -612,11 +620,21 @@ const omittedServicesInUse = async (
 	) {
 		enabled.push("auth");
 	}
-	if (
-		omitted("data-api", config.dataApi) &&
-		(await readDataApiEnabled(apiFor(ctx), projectId, branchId)) !== false
-	) {
-		enabled.push("data-api");
+	const vars: Record<string, string> = {};
+	if (omitted("data-api", config.dataApi)) {
+		const urlKey = NEON_ENV_VAR_KEYS.dataApi.url;
+		const url = ctx.env?.[urlKey];
+		if (
+			url &&
+			(await hasDataApiUrl(apiFor(ctx), projectId, branchId, url))
+		) {
+			vars[urlKey] = url;
+		} else if (
+			(await readDataApiEnabled(apiFor(ctx), projectId, branchId)) !==
+			false
+		) {
+			enabled.push("data-api");
+		}
 	}
 	if (omitted("realtime", config.preview?.realtime)) {
 		const realtime = await absentWhenUnavailable(
@@ -639,6 +657,7 @@ const omittedServicesInUse = async (
 		keys: keysInUse.filter((key) =>
 			enabled.some((service) => service === serviceForEnvKey(key)),
 		),
+		vars,
 		skipped,
 	};
 };
@@ -929,6 +948,20 @@ const readDataApiEnabled = async (
 		database.name,
 	);
 	return dataApi !== null;
+};
+
+/** Whether `url` is the Data API of any of the branch's databases, not only the default one. */
+const hasDataApiUrl = async (
+	api: NeonApi,
+	projectId: string,
+	branchId: string,
+	url: string,
+): Promise<boolean> => {
+	for (const { name } of await api.listBranchDatabases(projectId, branchId)) {
+		const dataApi = await api.getNeonDataApi(projectId, branchId, name);
+		if (dataApi?.url === url) return true;
+	}
+	return false;
 };
 
 const readAiGatewayAvailable = async (
