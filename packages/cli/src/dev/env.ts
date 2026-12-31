@@ -185,6 +185,17 @@ export type ResolvedNeonEnvVars = ReusedBranchEnv & {
 	 * bucket list's error response when it was read as "no buckets".
 	 */
 	noBuckets?: { failed?: PulledBranchConfig["bucketsUnavailable"] };
+	/**
+	 * The branch's Data APIs, when neon.ts omits the service and a file has its variable. Each
+	 * file can use another database's, so the caller picks.
+	 */
+	dataApis?: readonly BranchDataApi[];
+};
+
+export type BranchDataApi = {
+	url: string;
+	/** Of `neondb` or the only database, which is the one `fetchEnv` reads. */
+	isDefault: boolean;
 };
 
 const CLAIMABLE_UNSUPPORTED_SERVICES: ReadonlySet<NeonService> = new Set([
@@ -387,7 +398,7 @@ const resolveClaimablePolicyEnv = async (
 		["postgres", ...declared],
 		omitted.keys,
 	);
-	return { ...resolved, vars: { ...resolved.vars, ...omitted.vars } };
+	return { ...resolved, dataApis: omitted.dataApis };
 };
 
 const resolveClaimableNeonEnvVars = async (
@@ -495,7 +506,7 @@ export const resolveNeonEnvVars = async (
 			resolved: ResolvedNeonEnvVars,
 		): ResolvedNeonEnvVars => ({
 			...resolved,
-			vars: { ...resolved.vars, ...omitted.vars },
+			dataApis: omitted.dataApis,
 			...(omitted.skipped.length > 0 ? { skipped: omitted.skipped } : {}),
 		});
 		if (undeployed.length === 0) {
@@ -598,8 +609,7 @@ const omittedServicesInUse = async (
 ): Promise<{
 	enabled: OmittableService[];
 	keys: EnvPullKey[];
-	/** Resolved here, because `fetchEnv` reads the Data API of one database only. */
-	vars: Record<string, string>;
+	dataApis: BranchDataApi[] | undefined;
 	skipped: NeonService[];
 }> => {
 	const keysInUse = ctx.keysInUse ?? [];
@@ -616,17 +626,9 @@ const omittedServicesInUse = async (
 	) {
 		enabled.push("auth");
 	}
-	const vars: Record<string, string> = {};
-	if (omitted("data-api", config.dataApi)) {
-		const urlKey = NEON_ENV_VAR_KEYS.dataApi.url;
-		const url = await dataApiUrlInUse(
-			apiFor(ctx),
-			projectId,
-			branchId,
-			ctx.env?.[urlKey] ?? "",
-		);
-		if (url !== undefined) vars[urlKey] = url;
-	}
+	const dataApis = omitted("data-api", config.dataApi)
+		? await readDataApis(apiFor(ctx), projectId, branchId)
+		: undefined;
 	if (omitted("realtime", config.preview?.realtime)) {
 		const realtime = await absentWhenUnavailable(
 			() => readSettledRealtime(apiFor(ctx), projectId, branchId),
@@ -648,7 +650,7 @@ const omittedServicesInUse = async (
 		keys: keysInUse.filter((key) =>
 			enabled.some((service) => service === serviceForEnvKey(key)),
 		),
-		vars,
+		dataApis,
 		skipped,
 	};
 };
@@ -940,31 +942,22 @@ const readDataApiEnabled = async (
 	return dataApi !== null;
 };
 
-/**
- * The branch's Data API URL for the database that the saved one names in its path, since
- * another database's would send the app's writes there. An empty value names the default one.
- */
-const dataApiUrlInUse = async (
+const readDataApis = async (
 	api: NeonApi,
 	projectId: string,
 	branchId: string,
-	saved: string,
-): Promise<string | undefined> => {
-	const pathOf = (url: string): string | undefined =>
-		URL.canParse(url) ? new URL(url).pathname : undefined;
-	const savedPath = pathOf(saved);
-	for (const { name } of await api.listBranchDatabases(projectId, branchId)) {
-		const url = (await api.getNeonDataApi(projectId, branchId, name))?.url;
-		if (url === undefined) continue;
-		if (
-			savedPath === undefined
-				? name === NEON_DEFAULT_DATABASE
-				: pathOf(url) === savedPath
-		) {
-			return url;
-		}
+): Promise<BranchDataApi[]> => {
+	const databases = await api.listBranchDatabases(projectId, branchId);
+	const dataApis: BranchDataApi[] = [];
+	for (const { name } of databases) {
+		const dataApi = await api.getNeonDataApi(projectId, branchId, name);
+		if (dataApi === null) continue;
+		dataApis.push({
+			url: dataApi.url,
+			isDefault: name === NEON_DEFAULT_DATABASE || databases.length === 1,
+		});
 	}
-	return undefined;
+	return dataApis;
 };
 
 const readAiGatewayAvailable = async (

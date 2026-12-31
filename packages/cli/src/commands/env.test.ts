@@ -2103,37 +2103,79 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 		});
 	});
 
-	it.each([
-		["app", ["app"], "app"],
-		["app", ["neondb", "app"], "app"],
-		["app", ["neondb"], undefined],
-		["app", [], undefined],
-	])("follows the Data API of database %s to a branch that has it on %j", async (saved, withDataApi, expected) => {
+	describe("with several databases", () => {
 		const urlOf = (name: string, host = "ep-current"): string =>
 			`https://${host}.apirest.fake.neon.tech/${name}/rest/v1`;
-		writePolicy(FUNCTIONS_ONLY_POLICY);
-		writeFileSync(
-			file,
-			`NEON_DATA_API_URL=${urlOf(saved, "ep-previous")}\n`,
-		);
-		const api = new FakeNeonApi({
-			getNeonDataApi: async (_project, _branch, database) =>
-				withDataApi.some((name) => name === database)
-					? { url: urlOf(database) }
-					: null,
+		const line = (url: string): string => `NEON_DATA_API_URL=${url}\n`;
+		const urlsAfterPull = async (
+			databases: readonly string[],
+			withDataApi: readonly string[],
+			saved: readonly string[],
+		): Promise<(string | undefined)[]> => {
+			const names = saved.map((_, index) => `.env.${index}`);
+			writePolicy(
+				`export default { envFiles: ${JSON.stringify(names)} };\n`,
+			);
+			names.forEach((name, index) => {
+				writeFileSync(join(cwd, name), saved[index] ?? "");
+			});
+			const api = new FakeNeonApi({
+				getNeonDataApi: async (_project, _branch, database) =>
+					withDataApi.includes(database)
+						? { url: urlOf(database) }
+						: null,
+			});
+			api.listBranchDatabases = async (_project, branchId) =>
+				databases.map((name) => ({
+					name,
+					branchId,
+					ownerName: "neondb_owner",
+				}));
+			await pull(
+				{ ...baseProps(api, cwd), roleName: "neondb_owner" },
+				{ bundled: true },
+			);
+			return names.map(
+				(name) => readEnvFile(join(cwd, name)).NEON_DATA_API_URL,
+			);
+		};
+
+		it("follows the Data API of each file's own database to another branch", async () => {
+			const app = line(urlOf("app", "ep-previous"));
+			const neondb = line(urlOf("neondb", "ep-previous"));
+			const both = ["app", "neondb"];
+			expect(await urlsAfterPull(both, both, [app, neondb])).toEqual([
+				urlOf("app"),
+				urlOf("neondb"),
+			]);
+			expect(await urlsAfterPull(both, both, [neondb, app])).toEqual([
+				urlOf("neondb"),
+				urlOf("app"),
+			]);
 		});
-		api.listBranchDatabases = async (_project, branchId) =>
-			["app", "neondb"].map((name) => ({
-				name,
-				branchId,
-				ownerName: "neondb_owner",
-			}));
 
-		await pull(baseProps(api, cwd), { bundled: true });
+		it("removes it when that database has no Data API on the branch", async () => {
+			expect(
+				await urlsAfterPull(
+					["app", "neondb"],
+					["neondb"],
+					[line(urlOf("app"))],
+				),
+			).toEqual([undefined]);
+		});
 
-		expect(readEnvFile(file).NEON_DATA_API_URL).toBe(
-			expected && urlOf(expected),
-		);
+		it("fills an empty value for neondb or the only database", async () => {
+			expect(
+				await urlsAfterPull(
+					["app", "neondb"],
+					["app", "neondb"],
+					[line("")],
+				),
+			).toEqual([urlOf("neondb")]);
+			expect(await urlsAfterPull(["app"], ["app"], [line("")])).toEqual([
+				urlOf("app"),
+			]);
+		});
 	});
 
 	it("removes them once the service is disabled on the branch", async () => {
