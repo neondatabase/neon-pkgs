@@ -570,6 +570,42 @@ describe("fetchEnvReusingSecrets", () => {
 		expect(callsTo(api, "createCredential")).toBe(1);
 	});
 
+	test("tries the credentials of earlier calls newest first until one can be read", async () => {
+		const { api, projectId } = mintFallbackFake();
+		const create = (name: string) =>
+			api.createCredential(projectId, "br-main", {
+				name,
+				scopes: ["storage:read", "storage:write"],
+				principalType: "user",
+			});
+		const readable = await create("neon-env main");
+		const withheld = await create("neon-env main");
+		const list = api.listCredentials.bind(api);
+		api.listCredentials = async (...args) =>
+			(await list(...args)).map((meta) => ({
+				...meta,
+				createdAt:
+					meta.tokenId === withheld.tokenId
+						? "2026-02-02T00:00:00Z"
+						: "2026-02-01T00:00:00Z",
+			}));
+		const reveal = api.revealCredential.bind(api);
+		api.revealCredential = async (project, branch, tokenId) => {
+			if (tokenId === withheld.tokenId) {
+				throw new PlatformError(ErrorCode.Conflict, "unavailable");
+			}
+			return await reveal(project, branch, tokenId);
+		};
+
+		const { vars, credential } = await fetchEnvReusingSecrets(
+			storagePolicy,
+			{ api, projectId, branch: "main", env: {} },
+		);
+
+		expect(vars.AWS_ACCESS_KEY_ID).toBe(readable.tokenId);
+		expect(credential.created).toEqual([]);
+	});
+
 	test("moves on from a credential that Neon manages and won't show", async () => {
 		const { api, projectId } = seededFake();
 		const managed = await api.createCredential(projectId, "br-main", {

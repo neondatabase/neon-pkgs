@@ -966,9 +966,6 @@ describe("env pull --service", () => {
 	});
 
 	it("says nothing about a previous credential on a first pull, because there isn't one", async () => {
-		// `credential.issued` is also true when nothing was persisted, so a message keyed off
-		// it would send someone hunting the Console for a credential that never existed —
-		// on the first run of the flagship example, no less.
 		const logged = await captureLog(async () => {
 			await pull({
 				...baseProps(new StorageNeonApi(), cwd),
@@ -2998,8 +2995,31 @@ describe("the env of a deploy.after hook", () => {
 		expect(hookEnvs[0]).not.toHaveProperty("aiGateway");
 		expect(api.createCalls).toBe(0);
 		expect(logged).toContain(
-			"The after hook runs without Object Storage and AI Gateway variables",
+			"The after hook runs without Object Storage variables",
 		);
+	});
+
+	it("has the Object Storage key when only the AI Gateway has no credential", async () => {
+		const api = new DefaultCredsNeonApi();
+		api.credentials.splice(1, 1);
+		vi.stubEnv("AWS_REGION", "eu-west-1");
+		vi.stubEnv("NEON_AI_GATEWAY_TOKEN", "nt_live_previous_secret");
+		try {
+			const logged = await deploy(api, { envFiles: ["missing/.env"] });
+
+			expect(hookEnvs[0]?.storage?.accessKeyId).toBe(
+				STORAGE_DEFAULT_TOKEN_ID,
+			);
+			expect(hookEnvs[0]).not.toHaveProperty("aiGateway");
+			expect(process.env.AWS_REGION).toBe("eu-west-1");
+			expect(process.env.NEON_AI_GATEWAY_TOKEN).toBeUndefined();
+			expect(logged).toContain(
+				"The after hook runs without AI Gateway variables",
+			);
+			expect(api.createCalls).toBe(0);
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 
 	it("has the Postgres variables when credentials cannot be read", async () => {

@@ -90,8 +90,9 @@ sidecar file. Don't add one.
   needs. A presence check is not enough: it cannot tell a real secret from a `.env.example`
   placeholder. Its secret is read again, because rotating a credential keeps the id.
 - **Creating is the last resort.** After the persisted credential come the platform default and
-  the newest `neon-env <branch>` one, which can be a parent branch's. Neon answers a reveal with
-  409 for credentials older than the endpoint, and only that moves on to the next choice.
+  the `neon-env <branch>` ones, newest first, which can be a parent branch's. Neon answers a
+  reveal with 409 for credentials older than the endpoint, and with 403
+  `AIGW_CREDENTIAL_NEON_MANAGED` for ones it manages. Only those move on to the next choice.
 - **Nothing is revoked.** A replaced credential may belong to a teammate, another checkout, or a
   deployed function, and nothing observable distinguishes those from an orphan of our own.
 

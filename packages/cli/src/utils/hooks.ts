@@ -250,16 +250,21 @@ export const resolveHookEnv = async (
 					? { saved: savedSecrets(readEnvFile(written.file)) }
 					: {}),
 				createCredentials: pulled.status !== "failed",
-				onCredentialError: (error) => {
+				onCredentialError: (service, error) => {
 					log.warning(
-						"The after hook runs without Object Storage and AI Gateway variables: %s",
+						"The after hook runs without %s variables: %s",
+						service === "storage" ? "Object Storage" : "AI Gateway",
 						error instanceof Error ? error.message : String(error),
 					);
-					// A hook inherits this process's env, which can hold another branch's.
-					for (const key of [
-						...Object.values(NEON_ENV_VAR_KEYS.storage),
-						...Object.values(NEON_ENV_VAR_KEYS.aiGateway),
-					]) {
+					// A hook inherits this process's env, which can hold another branch's. The
+					// region names no branch, and the hook's other AWS clients may read it.
+					const { region: _region, ...storage } =
+						NEON_ENV_VAR_KEYS.storage;
+					const keys = {
+						storage,
+						aiGateway: NEON_ENV_VAR_KEYS.aiGateway,
+					}[service];
+					for (const key of Object.values(keys)) {
 						delete process.env[key];
 					}
 				},
