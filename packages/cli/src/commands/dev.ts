@@ -960,6 +960,8 @@ const runSupervisor = async (
 	}
 	if (serving) {
 		log.info(chalk.dim("Stopped the dev server."));
+		// A custom bundler can leave a build or a watcher behind that keeps the CLI alive.
+		setTimeout(() => process.exit(), 5000).unref();
 		return;
 	}
 	// A build that is still pending could keep the CLI alive, so let the signal end it.
@@ -1467,6 +1469,7 @@ const killTree = async (child: ChildProcess): Promise<void> => {
 	signalTree(child, "SIGKILL");
 	// A killed process holds its port until the system has ended it.
 	await isGoneWithin(child, 1000);
+	if (!hasExited(child)) await once(child, "exit");
 };
 
 const isGoneWithin = async (

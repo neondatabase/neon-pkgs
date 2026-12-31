@@ -427,12 +427,10 @@ describe.runIf(process.platform !== "win32")(
 				await expectNoProcesses();
 			});
 
-			test("a second signal ends a CLI that the build keeps alive", async () => {
+			test("the CLI exits when the build never finishes", async () => {
 				const run = await stopDuringRebuild();
 
-				run.dev.kill("SIGTERM");
-
-				expect(await run.closed).toEqual([null, "SIGTERM"]);
+				expect(await run.closed).toEqual([0, null]);
 				await expectNoProcesses();
 			});
 		});
