@@ -599,7 +599,7 @@ The human-readable summary line goes to stderr and the diff body to stdout, so `
 
 `env pull` writes the linked branch's Neon environment variables into a local dotenv file: an existing `.env`, else an existing `.env.local`; with neither, `.env` in a Nuxt app (a `nuxt.config.*` file in the project directory), since Nuxt loads only `.env` by default, and `.env.local` everywhere else (override with `--file <path>`). Only Neon-managed keys are written (see the table below); any other lines in the file are preserved. The branch comes from the closest `.neon` file, so no `--branch` is needed (pass `--branch <id|name>` to target another branch).
 
-In a monorepo with `neon.ts` at the root, list each app's file with `envFiles`, relative to `neon.ts`. A pull without `--file`, `--service`, or `--env`, including the one in `link`, `checkout`, and `deploy`, then writes the same variables to every listed file, from any directory under `neon.ts`, and prints each one:
+In a monorepo with `neon.ts` at the root, list each app's file with `envFiles`, relative to `neon.ts`. A pull without `--file`, `--service`, or `--env`, including the one in `link`, `checkout`, and `deploy`, then writes the same variables to every listed file (except those of a service that `neon.ts` leaves out, which stay in the files that have them), from any directory under `neon.ts`, and prints each one:
 
 ```ts
 export default defineConfig({
@@ -621,7 +621,7 @@ Pulled 5 Neon variables into 2 files
 **What gets pulled**, in precedence order:
 
 1. **`--service` and/or `--env`**, when you pass either — their union is the complete selection, ignoring `neon.ts` and unselected branch variables. `--service` adds a service's complete variable bundle; `--env` adds only the individual variables you name.
-2. **`neon.ts`**, when the working directory has one — the policy is the source of truth, same as `neon dev` and `neon deploy`. Declared function URLs are derived from the branch connection host; the function does not have to be deployed.
+2. **`neon.ts`**, when the working directory has one — the policy is the source of truth, same as `neon dev` and `neon deploy`. A pull also refreshes the Auth, Data API, Realtime, and AI Gateway variables that a file already has when `neon.ts` leaves the service out and the branch has it. With `envFiles`, each file gets only those it has. It removes them when the service is off on the branch or `neon.ts` sets it to `false`. Declared function URLs are derived from the branch connection host; the function does not have to be deployed.
 3. **Everything the branch has** otherwise — Postgres, Neon Auth, the Data API, object storage, and function invocation URLs read back from the branch, plus the AI Gateway. The gateway has no branch-level state to read back, so a bare `env pull` asks for it rather than detecting it and may mint a branch credential. To leave it out, name only what you do want with `--service` and/or `--env`.
 
 On an unclaimed Claimable Neon project, `neon.ts` is still the source of truth when it only declares Postgres, Auth, and the Data API. A `neon.ts` that declares AI Gateway, Functions, or Object Storage fails: those cannot be used until the project is claimed. Without a `neon.ts`, a bare pull writes provisioned Postgres, Auth, and Data API. Naming AI Gateway, Functions, or Object Storage with `--service` / `--env` warns and writes nothing for them. `--config` selects the policy file, the same flag as `claim create` and `config plan`.

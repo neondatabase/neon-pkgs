@@ -168,6 +168,52 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 		expect(readFileSync(file, "utf8") === content).toBe(true);
 	});
 
+	it("deploy keeps the variables of enabled services that neon.ts leaves out", async () => {
+		const dir = mkdtempSync(join(cwd, "omitted-"));
+		const file = join(dir, ".env.local");
+		const run = async (...args: string[]) => {
+			const { code, stderr } = await runCli(args, {
+				cwd: dir,
+				contextFile: join(dir, ".neon"),
+				json: false,
+			});
+			expect(code, stderr).toBe(0);
+			return stderr;
+		};
+		await run("link", "--project-id", projectId, "--branch", branchId);
+		await run("neon-auth", "enable");
+		await run("realtime", "enable");
+		await run("env", "pull");
+		const before = readEnvFile(file);
+		expect(Object.keys(before)).toEqual(
+			expect.arrayContaining([
+				"NEON_AUTH_BASE_URL",
+				"NEON_REALTIME_URL",
+				"NEON_REALTIME_SECRET",
+				"NEON_AI_GATEWAY_TOKEN",
+			]),
+		);
+		writeFileSync(join(dir, "neon.ts"), "export default {};\n");
+
+		const deployed = await run("deploy");
+
+		expect(deployed).toMatch(/Pulled \d+ Neon variables into/);
+		expect(deployed).not.toMatch(/Removed/);
+		const after = readEnvFile(file);
+		expect(Object.keys(after)).toEqual(Object.keys(before));
+		// Names only, because a failed assertion prints its values.
+		expect(
+			Object.keys(before).filter((name) => after[name] !== before[name]),
+		).toEqual([]);
+
+		await run("realtime", "disable");
+		const pulled = await run("env", "pull");
+		expect(pulled).toMatch(
+			/Removed\s+NEON_REALTIME_URL, NEON_REALTIME_SECRET/,
+		);
+		expect(readEnvFile(file).NEON_AUTH_BASE_URL).toBeDefined();
+	});
+
 	describe.sequential("the pull bundled into link and checkout", () => {
 		const scratch = (): string => mkdtempSync(join(cwd, "bundled-"));
 		const inDir = (dir: string) => ({

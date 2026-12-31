@@ -12,6 +12,8 @@ import {
 	credentialName,
 	defaultAiGatewayCredential,
 	defaultStorageCredential,
+	type FetchEnvKeysOptions,
+	type FetchEnvKeysState,
 	type FetchEnvOptions,
 	type FunctionHostSuffixMode,
 	fetchEnvKeysState,
@@ -60,6 +62,8 @@ export interface ReusedBranchEnv {
 	vars: Record<string, string>;
 	/** What happened to the branch credential. */
 	credential: CredentialOutcome;
+	/** See {@link FetchEnvKeysState}. The Auth URL in `vars` then comes from the env source. */
+	unreportedAuth?: FetchEnvKeysState["unreportedAuth"];
 }
 
 /** The branch credential's secrets as persisted in an env source. Empty string means absent. */
@@ -114,6 +118,9 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		 * Credential verification and minting are scoped to this same selection.
 		 */
 		keys?: readonly string[];
+		/** Vars the policy enables that the caller does not want. For a call without `keys`. */
+		omitKeys?: readonly string[];
+		realtime?: FetchEnvKeysOptions["realtime"];
 		/**
 		 * Revoke the credential a freshly-minted one supersedes. Defaults to `true`.
 		 *
@@ -135,6 +142,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	const {
 		env: source = process.env,
 		keys: requestedKeys,
+		omitKeys = [],
 		revokeSuperseded = true,
 		resolvedBranch,
 		...fetchOptions
@@ -147,7 +155,9 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		resolvedBranch,
 	);
 
-	const allPolicyKeys = policyEnvKeys(desired);
+	const allPolicyKeys = policyEnvKeys(desired).filter(
+		(key) => !omitKeys.includes(key),
+	);
 	const requested = requestedKeys ? new Set(requestedKeys) : null;
 	const selectedPolicyKeys =
 		requested === null
@@ -179,12 +189,13 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	if (secretKeys.length === 0) {
 		const fetched = await fetchEnvKeysState(
 			config,
-			fetchOptions,
+			{ ...fetchOptions, omitKeys },
 			requested === null ? null : selectedPolicyKeys,
 			{ branch, desired },
 		);
 		return {
 			vars: preferPersisted(toEntries(fetched.env), source),
+			unreportedAuth: fetched.unreportedAuth,
 			credential: {
 				issued: false,
 				keys: [],
@@ -248,9 +259,8 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		{
 			...fetchOptions,
 			api,
-			...(keptSecretKeys.length > 0 && requested === null
-				? { omitKeys: keptSecretKeys }
-				: {}),
+			omitKeys:
+				requested === null ? [...omitKeys, ...keptSecretKeys] : [],
 		},
 		fetchKeys,
 		// The branch this call verified credentials against, even if `options.branch` was a
@@ -270,6 +280,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	if (!issued) {
 		return {
 			vars,
+			unreportedAuth: fetched.unreportedAuth,
 			credential: {
 				issued: false,
 				keys: secretKeys,
@@ -307,6 +318,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 
 	return {
 		vars,
+		unreportedAuth: fetched.unreportedAuth,
 		credential: {
 			issued: true,
 			keys: secretKeys,
