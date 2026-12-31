@@ -415,7 +415,7 @@ const checkOnTemporaryBranch = async (
 			policy: policy.config,
 			...(props.roleName ? { roleName: props.roleName } : {}),
 			...(databaseName && mustChoose ? { databaseName } : {}),
-			// Nothing of the linked branch is reused, or revoked because this branch replaces it.
+			// Nothing of the linked branch is reused.
 			env: {},
 			skipUndeployed: true,
 		});

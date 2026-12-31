@@ -58,12 +58,10 @@ export type DevEnvContext = {
 	/** Injected NeonApi adapter (tests). Production builds it from `apiKey`. */
 	api?: NeonApi;
 	/**
-	 * Env source for the credentials to keep and for values the API can't report, such as the
-	 * existing `.env` for `env pull`. See {@link fetchEnvReusingSecrets}.
+	 * Env sources for the credentials to keep and for values the API can't report, first one
+	 * first, such as the existing `.env` for `env pull`. See {@link fetchEnvReusingSecrets}.
 	 */
-	env?: NodeJS.ProcessEnv;
-	/** Every env file, when `env` combines several. */
-	envFiles?: readonly NodeJS.ProcessEnv[];
+	env?: NodeJS.ProcessEnv | readonly NodeJS.ProcessEnv[];
 	/**
 	 * Resolve env for exactly these services, ignoring any `neon.ts`. This is
 	 * `env pull --service`: an explicit selection is the user overriding the policy, so the
@@ -1290,7 +1288,6 @@ const fetchAndProject = async (
 		branch: ctx.branchId as string,
 		...apiOptions(ctx),
 		...(ctx.env ? { env: ctx.env } : {}),
-		...(ctx.envFiles ? { envFiles: ctx.envFiles } : {}),
 		...(ctx.roleName ? { roleName: ctx.roleName } : {}),
 		...(ctx.databaseName ? { databaseName: ctx.databaseName } : {}),
 		...(opts.keys ? { keys: opts.keys } : {}),

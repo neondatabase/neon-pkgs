@@ -1,8 +1,5 @@
 import { defineConfig, ErrorCode, PlatformError } from "@neon/config/v1";
-import {
-	fetchEnvReusingSecrets,
-	withEnvFile,
-} from "@neon-internals/env-core/reuse-secrets";
+import { fetchEnvReusingSecrets } from "@neon-internals/env-core/reuse-secrets";
 import { beforeEach, describe, expect, test } from "vitest";
 import { FakeNeonApi } from "./fake-neon-api.js";
 import { stubCleanNeonEnv } from "./test-utils.js";
@@ -676,22 +673,38 @@ describe("fetchEnvReusingSecrets", () => {
 		expect(callsTo(api, "revealCredential")).toBe(1);
 	});
 
-	test.each([
-		["key id", { AWS_ACCESS_KEY_ID: "file-id" }],
-		["secret", { AWS_SECRET_ACCESS_KEY: "file-secret" }],
-	])("withEnvFile adds nothing from the shell to a file with only a %s", (_, file) => {
-		const shell = {
-			AWS_ACCESS_KEY_ID: "shell-id",
-			AWS_SECRET_ACCESS_KEY: "shell-secret",
-			NEON_AI_GATEWAY_TOKEN: "shell-token",
-		};
-		expect(withEnvFile(shell, file)).toEqual({
-			AWS_ACCESS_KEY_ID: "",
-			AWS_SECRET_ACCESS_KEY: "",
-			NEON_AI_GATEWAY_TOKEN: "shell-token",
-			...file,
+	test("never pairs the key id of one source with the secret of another", async () => {
+		const { api, projectId } = mintFallbackFake();
+		const own = await api.createCredential(projectId, "br-main", {
+			name: "app",
+			scopes: ["storage:read", "storage:write"],
+			principalType: "user",
 		});
-		expect(withEnvFile(shell, {})).toEqual(shell);
+		api.revealCredential = async () => {
+			throw new PlatformError(ErrorCode.Conflict, "secret unavailable");
+		};
+		const resolve = (env: NodeJS.ProcessEnv[]) =>
+			fetchEnvReusingSecrets(storagePolicy, {
+				api,
+				projectId,
+				branch: "main",
+				env,
+			});
+
+		const mixed = await resolve([
+			{ AWS_ACCESS_KEY_ID: own.tokenId },
+			{ AWS_ACCESS_KEY_ID: "other", AWS_SECRET_ACCESS_KEY: "of-other" },
+		]);
+		expect(mixed.vars.AWS_SECRET_ACCESS_KEY).not.toBe("of-other");
+
+		const later = await resolve([
+			{ AWS_ACCESS_KEY_ID: "stale", AWS_SECRET_ACCESS_KEY: "stale" },
+			{ AWS_ACCESS_KEY_ID: own.tokenId, AWS_SECRET_ACCESS_KEY: "own" },
+		]);
+		expect(later.vars).toMatchObject({
+			AWS_ACCESS_KEY_ID: own.tokenId,
+			AWS_SECRET_ACCESS_KEY: "own",
+		});
 	});
 
 	test("surfaces any other failure to read a credential instead of creating one", async () => {

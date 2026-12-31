@@ -168,7 +168,9 @@ describe("neon dev's dotenv loading", () => {
 		const shell = { ...process.env };
 
 		loadDevEnvFiles(ctx(), dir);
-		const { env } = devEnvContext(
+		const {
+			env: [env = {}],
+		} = devEnvContext(
 			{ apiKey: "k", apiHost: "https://api", projectId: "p", ...ctx() },
 			"br-1",
 			dir,
@@ -219,16 +221,20 @@ describe("neon dev's resolver context", () => {
 		expect(devEnvContext(props, "br-1", cwd).implyAiGateway).toBe(true);
 	});
 
-	it("layers the dotenv file over process.env, so one-time secrets survive a restart", () => {
+	it("puts the dotenv file before process.env, so its credentials win", () => {
 		writeFileSync(
 			join(cwd, ".env.local"),
 			"NEON_AI_GATEWAY_TOKEN=nt_live_credfake0001_secret\n",
 		);
 
-		const { env } = devEnvContext(props, "br-1", cwd);
+		const {
+			env: [file, shell],
+		} = devEnvContext(props, "br-1", cwd);
 
-		expect(env.NEON_AI_GATEWAY_TOKEN).toBe("nt_live_credfake0001_secret");
-		expect(env.PATH).toBe(process.env.PATH);
+		expect(file).toEqual({
+			NEON_AI_GATEWAY_TOKEN: "nt_live_credfake0001_secret",
+		});
+		expect(shell?.PATH).toBe(process.env.PATH);
 	});
 
 	it("reads the same file `env pull` writes, preferring an existing .env", () => {
@@ -238,13 +244,15 @@ describe("neon dev's resolver context", () => {
 			"AWS_ACCESS_KEY_ID=cred-from-env-local\n",
 		);
 
-		expect(devEnvContext(props, "br-1", cwd).env.AWS_ACCESS_KEY_ID).toBe(
-			"cred-from-env",
-		);
+		expect(
+			devEnvContext(props, "br-1", cwd).env[0]?.AWS_ACCESS_KEY_ID,
+		).toBe("cred-from-env");
 	});
 
 	it("works in a directory with no dotenv file at all", () => {
-		const { env } = devEnvContext(props, "br-1", cwd);
+		const {
+			env: [env = {}],
+		} = devEnvContext(props, "br-1", cwd);
 		expect(env.NEON_AI_GATEWAY_TOKEN).toBeUndefined();
 	});
 

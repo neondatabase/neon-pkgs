@@ -45,8 +45,8 @@ export interface ReusedBranchEnv {
  *
  * {@link fetchEnvKeys} alone picks the platform default credentials. This wrapper hands it
  * the secrets a previous call persisted, and each one stays while the credential it names is
- * live on the branch and has the scopes. A `.env.example` placeholder, a credential revoked
- * in the console, or one copied in from another branch names none, so it is replaced.
+ * live on the branch and has the scopes. A `.env.example` placeholder or a credential revoked
+ * in the console names none, so it is replaced.
  *
  * It never revokes the credential behind a replaced secret: several checkouts and deployed
  * apps can hold the same one, and nothing observable tells whether they do.
@@ -62,7 +62,7 @@ export interface ReusedBranchEnv {
  * const { vars, credential } = await fetchEnvReusingSecrets(config, {
  *     projectId,
  *     branch: "main",
- *     env: withEnvFile(process.env, readEnvFile(".env")),
+ *     env: [readEnvFile(".env"), process.env],
  * });
  * console.log(`changed: ${credential.fresh.join(", ")}`);
  * ```
@@ -71,12 +71,11 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	config: C,
 	options: FetchEnvOptions & {
 		/**
-		 * Env source holding secrets a previous call persisted — `process.env` layered with a
-		 * `.env` file, typically. Defaults to `process.env`.
+		 * The env sources that hold secrets a previous call persisted, first one first.
+		 * Defaults to `process.env`. Pass them separately rather than merged: a key id of one
+		 * source and the secret of another don't belong together.
 		 */
-		env?: NodeJS.ProcessEnv;
-		/** More env sources, whose credentials are tried after those of `env`, before any other. */
-		envFiles?: readonly NodeJS.ProcessEnv[];
+		env?: NodeJS.ProcessEnv | readonly NodeJS.ProcessEnv[];
 		/**
 		 * Resolve only these OS-level env vars. Omit for every key the policy enables.
 		 * Reading and minting credentials is scoped to this same selection.
@@ -92,13 +91,17 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	},
 ): Promise<ReusedBranchEnv> {
 	const {
-		env: source = process.env,
-		envFiles = [],
+		env = process.env,
 		keys: requestedKeys,
 		omitKeys = [],
 		resolvedBranch,
 		...fetchOptions
 	} = options;
+	const sources = isList(env) ? env : [env];
+	const source: NodeJS.ProcessEnv = Object.assign(
+		{},
+		...[...sources].reverse(),
+	);
 	const api = options.api ?? createApiFromOptions(options);
 	const { branch, desired } = await resolveBranchPolicy(
 		config,
@@ -130,7 +133,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 			...fetchOptions,
 			api,
 			omitKeys,
-			saved: [source, ...envFiles].map(savedSecrets),
+			saved: sources.map(savedSecrets),
 		},
 		fetchKeys,
 		{ branch, desired },
@@ -152,25 +155,10 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	};
 }
 
-/**
- * `base` with an env file's variables on top, as {@link fetchEnvReusingSecrets} wants them.
- * Both halves of the Object Storage key come from the file when it has one, so a key id never
- * gets the secret of another key.
- */
-export function withEnvFile(
-	base: NodeJS.ProcessEnv,
-	file: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv {
-	const { accessKeyId, secretAccessKey } = NEON_ENV_VAR_KEYS.storage;
-	const pair =
-		file[accessKeyId] === undefined && file[secretAccessKey] === undefined
-			? {}
-			: {
-					[accessKeyId]: file[accessKeyId] ?? "",
-					[secretAccessKey]: file[secretAccessKey] ?? "",
-				};
-	return { ...base, ...file, ...pair };
-}
+/** `Array.isArray` does not narrow a readonly array. */
+const isList = (
+	env: NodeJS.ProcessEnv | readonly NodeJS.ProcessEnv[],
+): env is readonly NodeJS.ProcessEnv[] => Array.isArray(env);
 
 /** Read the branch credential's secrets out of an env source. */
 export function savedSecrets(source: NodeJS.ProcessEnv): SavedSecrets {

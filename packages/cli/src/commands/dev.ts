@@ -21,10 +21,7 @@ import {
 	resolveEsbuildEntry,
 } from "@neon/config-runtime";
 import { NEON_DEV_FUNCTION_PORTS } from "@neon-internals/env-core/env";
-import {
-	type CredentialOutcome,
-	withEnvFile,
-} from "@neon-internals/env-core/reuse-secrets";
+import type { CredentialOutcome } from "@neon-internals/env-core/reuse-secrets";
 import chalk from "chalk";
 import type yargs from "yargs";
 import { isClaimableEnvTarget } from "../claimable/state.js";
@@ -144,10 +141,7 @@ export const devEnvContext = (
 	return {
 		...location,
 		implyAiGateway: true,
-		env: withEnvFile(
-			baseEnv,
-			existsSync(envFile) ? readEnvFile(envFile) : {},
-		),
+		env: [...(existsSync(envFile) ? [readEnvFile(envFile)] : []), baseEnv],
 		...(props.projectId ? { projectId: props.projectId } : {}),
 		...(branchId ? { branchId } : {}),
 		...(props.apiKey ? { apiKey: props.apiKey } : {}),

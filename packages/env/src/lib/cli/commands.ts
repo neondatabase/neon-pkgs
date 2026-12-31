@@ -9,10 +9,7 @@ import {
 	type NeonApi,
 	PlatformError,
 } from "@neon/config/v1";
-import {
-	fetchEnvReusingSecrets,
-	withEnvFile,
-} from "@neon-internals/env-core/reuse-secrets";
+import { fetchEnvReusingSecrets } from "@neon-internals/env-core/reuse-secrets";
 import { resolveApiKey } from "./resolve-api-key.js";
 import { resolveContext } from "./resolve-context.js";
 
@@ -226,7 +223,7 @@ async function loadConfigAndFetchEnv(
 	const { vars } = await fetchEnvReusingSecrets(config, {
 		projectId: resolved.projectId,
 		branch: resolved.branch,
-		env: withEnvFile(process.env, fileEnv),
+		env: [fileEnv, process.env],
 		...(ctx.api ? { api: ctx.api } : {}),
 		...(apiKey ? { apiKey } : {}),
 	});

@@ -7,10 +7,7 @@ import {
 	resolveEnvFiles,
 } from "@neon/config";
 import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
-import {
-	type CredentialOutcome,
-	withEnvFile,
-} from "@neon-internals/env-core/reuse-secrets";
+import type { CredentialOutcome } from "@neon-internals/env-core/reuse-secrets";
 import chalk from "chalk";
 import type yargs from "yargs";
 import { isClaimableEnvTarget } from "../claimable/state.js";
@@ -431,10 +428,6 @@ export const pull = async (
 		const existed = existsSync(file);
 		return { file, existed, env: existed ? readEnvFile(file) : {} };
 	});
-	const existingEnv = layerTargetEnvs(
-		targets.map((target) => target.env),
-		branchId,
-	);
 
 	// Reuse `neon dev`'s tiered resolver (neon.ts policy -> plan gate -> fetchEnv, else
 	// pullConfig -> fetchEnv). Unlike dev, an unresolved context or failure is surfaced —
@@ -452,14 +445,15 @@ export const pull = async (
 		...location,
 		projectId: props.projectId,
 		branchId,
-		env: withEnvFile(process.env, existingEnv),
-		envFiles: [...targets.map((target) => target.env), process.env],
+		env: [...targets.map((target) => target.env), process.env],
 		...(policy !== undefined ? { policy: policy?.config ?? null } : {}),
 		...(props.services !== undefined ? { services: props.services } : {}),
 		...(props.optionalServices !== undefined
 			? { optionalServices: props.optionalServices }
 			: {}),
-		secretServices: implicitSecretServices(existingEnv, opts),
+		secretServices: targets.flatMap((target) =>
+			implicitSecretServices(target.env, opts),
+		),
 		keysInUse: NEON_OWNED_ENV_KEYS.filter((key) =>
 			targets.some((target) => target.env[key] !== undefined),
 		),
@@ -672,39 +666,6 @@ export const listedEnvFiles = async (
 	};
 	const entries = resolveEnvFiles(policy.config, target);
 	return entries && { entries, neonTs: policy.resolvedPath };
-};
-
-/**
- * The target files' current contents, layered so the first listed file wins. It sits on
- * top of `process.env` as the resolver's env source, which keeps the credentials on disk. The
- * storage key pair comes from one file: Neon can fail to show a key's secret, and then the
- * secret of another file would be written out next to it. A pair addressing `branchId`'s
- * storage wins, so a file holding another branch's pair does not hide it from reuse.
- */
-const layerTargetEnvs = (
-	envs: readonly Record<string, string>[],
-	branchId: string,
-): Record<string, string> => {
-	const layered: Record<string, string> = Object.assign(
-		{},
-		...[...envs].reverse(),
-	);
-	const { accessKeyId, secretAccessKey, endpoint } =
-		NEON_ENV_VAR_KEYS.storage;
-	const holding = envs.filter((env) => (env[accessKeyId] ?? "") !== "");
-	const pairFrom =
-		holding.find(
-			(env) => neonStorageBranch(env[endpoint] ?? "") === branchId,
-		) ??
-		holding.find((env) => isNeonStorageEndpoint(env[endpoint] ?? "")) ??
-		holding[0];
-	if (pairFrom === undefined) return layered;
-	for (const key of [accessKeyId, secretAccessKey]) {
-		const value = pairFrom[key];
-		if (value === undefined) delete layered[key];
-		else layered[key] = value;
-	}
-	return layered;
 };
 
 /**
