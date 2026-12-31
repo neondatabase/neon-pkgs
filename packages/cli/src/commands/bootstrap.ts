@@ -68,7 +68,7 @@ import type { AgentType } from "../mcp/agents.js";
 import { bootstrapPluginAgents } from "../plugins/targets.js";
 import type { CommonProps } from "../types.js";
 import { coerceAgentFlag } from "../utils/agent_flag.js";
-import { getCliName } from "../utils/cli_name.js";
+import { commandLine, getCliName } from "../utils/cli_name.js";
 import { helpCsv, helpEpilogue } from "../utils/help_text.js";
 import {
 	detectProjectPackageManager,
@@ -791,6 +791,7 @@ const executePostScaffold = async (
 	git: boolean;
 	linked: boolean;
 	onDefaultBranch: boolean;
+	contextFile: string;
 	skippedLinkForDeps: boolean;
 	agentSetup: InitAgentSetupResult;
 	agentsRan: boolean;
@@ -942,6 +943,7 @@ const executePostScaffold = async (
 		git,
 		linked,
 		onDefaultBranch,
+		contextFile: projectContextFile(targetDir, props.contextFile),
 		skippedLinkForDeps,
 		agentSetup,
 		agentsRan,
@@ -1152,6 +1154,7 @@ const printDoneSummary = (input: {
 	linked: boolean;
 	/** This run linked the project's default branch, which is production once it is deployed. */
 	onDefaultBranch: boolean;
+	contextFile: string;
 	skippedLinkForDeps: boolean;
 	suggestLink: boolean;
 	hasNeonConfig: boolean;
@@ -1188,16 +1191,24 @@ const printDoneSummary = (input: {
 	const setup = experimentalEnabled()
 		? formatScriptCommand(input.pm, input.targetDir, "setup")
 		: undefined;
+	const contextFile = relative(input.targetDir, input.contextFile);
+	const inProject = (command: string) =>
+		commandLine(command, [
+			[
+				"--context-file",
+				contextFile === ".neon" ? undefined : contextFile,
+			],
+		]);
 	if (input.suggestLink) {
-		next.push(`${getCliName()} link`);
+		next.push(inProject("link"));
 	}
 	if (input.envPullPending) {
-		next.push(`${getCliName()} env pull`);
+		next.push(inProject("env pull"));
 	}
 	if (setup) {
 		// The setup changes the linked branch, and so does the app that runs after it.
 		if (input.onDefaultBranch || input.suggestLink) {
-			next.push(`${getCliName()} checkout my-feature --create`);
+			next.push(inProject("checkout my-feature --create"));
 		}
 		// It prepares what a deploy needs, and the README covers the deploy.
 		next.push(setup);

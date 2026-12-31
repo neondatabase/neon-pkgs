@@ -268,7 +268,7 @@ describe("neon bootstrap with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 		async ({ runMockServer }) => {
 			const server = await runMockServer("link-yes-one");
 			const { port } = server.address() as AddressInfo;
-			const bootstrap = async (template: string) => {
+			const bootstrap = async (template: string, ...args: string[]) => {
 				const { code, stdout, stderr } = await runAsync(
 					[
 						"bootstrap",
@@ -279,6 +279,7 @@ describe("neon bootstrap with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 						"--no-install",
 						"--no-git",
 						"--no-agent-setup",
+						...args,
 					],
 					{
 						...FLAG,
@@ -296,6 +297,12 @@ describe("neon bootstrap with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 			);
 			expect(await bootstrap("app")).toMatch(
 				/ install\n\s*neon checkout my-feature --create\n\s*\w+ run setup\n/,
+			);
+			rmSync(join(cwd, "app"), { recursive: true });
+			expect(
+				await bootstrap("app", "--context-file", "my neon.json"),
+			).toContain(
+				"  neon checkout my-feature --create --context-file 'my neon.json'\n",
 			);
 			expect(await bootstrap("app-external")).not.toContain("checkout");
 		},
