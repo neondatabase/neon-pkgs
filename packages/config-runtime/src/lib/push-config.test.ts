@@ -2345,6 +2345,7 @@ describe("pushConfig", () => {
 			const first = {
 				name: "First",
 				source: fnSource,
+				customDomains: ["first.example.com"],
 				bundler: async () => {
 					const fn = await api.getBranchFunction(
 						projectId,
@@ -2469,6 +2470,24 @@ describe("pushConfig", () => {
 					}),
 				);
 			}
+		});
+
+		test("does not mistake a branch named like a function for a skipped function", async () => {
+			const { options } = setup();
+			const { api, projectId } = seededFake({
+				branches: [
+					{ id: "br-odd", name: "function:api", isDefault: true },
+				],
+			});
+			const result = await apply(defineConfig({}), {
+				...options,
+				api,
+				projectId,
+				branchId: "br-odd",
+			});
+			expect(result.applied).toEqual([
+				{ kind: "branch", action: "noop", identifier: "function:api" },
+			]);
 		});
 
 		test("remembers the branch when the name of the uploaded function can't be set", async () => {

@@ -603,24 +603,27 @@ export async function pushConfig(
 			}
 		}
 	} else {
-		let checkedSkipped = false;
+		const unchecked = new Set<string>();
 		for (const step of diff.plan) {
-			// Triggers and domains come after the functions they point at.
-			if ("functionSlug" in step && !checkedSkipped) {
-				checkedSkipped = true;
-				const skipped = skippedFunctions(applied);
-				if (skipped.length > 0) {
-					assertUnchanged(
-						skipped,
-						functions,
-						await api.listBranchFunctions(projectId, branch.id),
-					);
-				}
+			// A trigger or domain must not reach a function that was replaced since it was skipped.
+			if ("functionSlug" in step && unchecked.delete(step.functionSlug)) {
+				assertUnchanged(
+					[step.functionSlug],
+					functions,
+					await api.listBranchFunctions(projectId, branch.id),
+				);
 			}
 			// The pre-create plan has no live defaults. Replace its estimates immediately after provisioning.
 			if (step.kind === "update-auth" && step.onCreate) continue;
 			try {
-				applied.push(await runStep(step, ctx));
+				const change = await runStep(step, ctx);
+				applied.push(change);
+				if (
+					step.kind === "deploy-function" &&
+					change.action === "noop"
+				) {
+					unchecked.add(step.fn.slug);
+				}
 				if (step.kind === "enable-auth" && resolved.authSettings) {
 					const live = await requireAuthApi(api).get(
 						projectId,
@@ -1699,13 +1702,6 @@ function requireRealtimeApi(api: NeonApi): {
 	};
 }
 
-function skippedFunctions(applied: AppliedChange[]): string[] {
-	return applied.flatMap((change) => {
-		const slug = functionSlugFromIdentifier(change.identifier);
-		return change.action === "noop" && slug !== undefined ? [slug] : [];
-	});
-}
-
 function assertUnchanged(
 	slugs: string[],
 	before: Map<string, NeonFunctionSnapshot>,
@@ -1744,7 +1740,9 @@ async function finalizeFunctions(args: {
 		const slug = functionSlugFromIdentifier(change.identifier);
 		return slug === undefined ? [] : [{ slug, change }];
 	});
-	const skipped = skippedFunctions(applied);
+	const skipped = changes
+		.filter(({ change }) => change.action === "noop")
+		.map(({ slug }) => slug);
 	let latest = functions;
 	// Builds can outlive the snapshot used for cache hits. Share the final
 	// read with new functions that need their invocation URLs.
