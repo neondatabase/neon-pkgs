@@ -41,6 +41,7 @@ import type { FunctionBundler } from "./function-bundle.js";
 import {
 	deploymentPollDelay,
 	type FunctionLoadOutcome,
+	isLoadError,
 	waitForFunctionLoad,
 } from "./function-load.js";
 import { searchDatabaseName } from "./search-database.js";
@@ -1760,11 +1761,17 @@ async function waitForFunctionBuilds(
 	if (unfinished.every(({ outcome }) => outcome.kind === "unknown")) {
 		for (const { slug, deploymentId, outcome } of unfinished) {
 			ctx.warnings.push(
-				`Function ${JSON.stringify(slug)} deployment ${deploymentId} ${describeUnfinished(outcome)}. Call it to find out, or check its status with \`neon functions get ${slug} --project-id ${ctx.remoteProjectId} --branch ${branchId}\`.`,
+				`Function ${JSON.stringify(slug)} deployment ${deploymentId} ${describeUnfinished(outcome)}. Check its status with \`neon function get ${slug} --project-id ${ctx.remoteProjectId} --branch ${branchId}\`.`,
 			);
 		}
 		return;
 	}
+	const failed = unfinished.flatMap(({ outcome }) =>
+		outcome.kind === "failed" ? [outcome] : [],
+	);
+	const unfinishedChanges = new Set(
+		unfinished.map(({ slug }) => `function:${slug}`),
+	);
 	const firstReadError = settled.find(
 		(result) => result.status === "rejected",
 	);
@@ -1776,16 +1783,23 @@ async function waitForFunctionBuilds(
 				({ slug, deploymentId, outcome }) =>
 					`  • ${JSON.stringify(slug)} deployment ${deploymentId} ${describeUnfinished(outcome)}`,
 			),
-			...(unfinished.some(({ outcome }) => outcome.kind === "failed")
+			...(failed.length > 0
 				? [
-						"Fix it and deploy again. If it works locally, check that neon.ts declares every variable it reads, under `env` of the function.",
+						`Fix ${failed.length === 1 ? "it" : "them"} and deploy again.${
+							failed.some(({ error }) => isLoadError(error))
+								? " If a function loads locally, check that neon.ts declares every variable it reads, under `env` of the function."
+								: ""
+						}`,
 					]
 				: []),
 		].join("\n"),
 		{
 			...(firstReadError ? { cause: firstReadError.reason } : {}),
 			details: {
-				applied: applied.filter(({ action }) => action !== "noop"),
+				applied: applied.filter(
+					({ action, identifier }) =>
+						action !== "noop" && !unfinishedChanges.has(identifier),
+				),
 				deployments: unfinished.map(
 					({ slug, deploymentId, outcome }) => ({
 						slug,

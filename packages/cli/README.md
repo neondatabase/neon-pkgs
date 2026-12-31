@@ -953,7 +953,11 @@ ERROR: These function deployments were not confirmed complete; every other plan 
   • "feed" deployment 3 failed: deployed bundle failed to load: FEED_KEY is not set.
 ```
 
-With `--output json`, stdout then has `applied`, `deployments` (each with `slug`, `deploymentId`, `kind` and `error`) and `error`. When the command can't reach the Function, for example from a network that only allows the Neon API, it exits 0 after 45 seconds with a warning that the result is unknown. `--no-wait` on `apply` and `deploy` returns once each deployment is accepted; a new function's URL answers 404 until its build finishes. `neon functions deploy` waits, checks and exits in the same way.
+With `--output json`, stdout then has `applied`, `error` and `deployments`: each has `slug`, `deploymentId` and `kind`, which is `failed` (with the reason in `error`), `timeout`, `superseded`, `unreadable` or `unknown`. `neon functions deploy` waits and exits in the same way and prints the deployment with `status: "failed"` and `error`.
+
+When the command can't reach the Function, for example from a network that only allows the Neon API, it exits 0 after about 45 seconds and warns that the result is unknown; with JSON, the text is in `warnings`. `--no-wait` returns once each deployment is accepted and skips the check; a new function's URL answers 404 until its build finishes.
+
+`deploy.after` and the env pull run only after every Function has loaded. If a Function reads tables while it loads that a migration in `deploy.after` creates, run the migration in `deploy.before`, or deploy once with `--no-wait`.
 
 Function deploys declared under `functions` are bundled with esbuild by default. A directory `source` is discovered as `index.ts`, then `index.js`, then `index.mjs`. Set `bundler: "none"` to ship a prebuilt directory as-is. `neon function deploy --no-bundle` is the same switch without a `neon.ts`.
 

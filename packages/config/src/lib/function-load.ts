@@ -19,7 +19,8 @@ const answerSchema = z.object({
 /**
  * Check that the deployed Function at `invocationUrl` loads, without calling its handler, so
  * a schedule or a webhook does no work for it. Neon loads the Function for every request,
- * but answers paths below `/__neon/` itself: with 404 `not_found` once it has loaded.
+ * but answers paths below `/__neon/` itself: with 404 `not_found` once it has loaded. The
+ * answer is about the deployment that serves the URL now, which after a rollback is an older one.
  */
 export async function checkFunctionLoad(
 	invocationUrl: string,

@@ -1446,7 +1446,7 @@ describe("config commands", () => {
 			);
 
 			expect(JSON.parse(read())).toMatchObject({
-				applied: [{ identifier: "function:hello" }],
+				applied: [],
 				deployments: [
 					{ slug: "hello", deploymentId: 1, kind: "failed" },
 				],

@@ -13,6 +13,7 @@ import {
 	describeNativeFinding,
 	type FunctionLoadOutcome,
 	findUndeclaredNativePackages,
+	isLoadError,
 	resolveEsbuildEntry,
 	waitForFunctionLoad,
 	zipFunctionBundle,
@@ -540,11 +541,16 @@ const emitDeployResult = (
 	props: DeployProps,
 	deployment: NeonFunctionDeployment,
 	fn: NeonFunction | undefined,
+	warnings: string[] = [],
 ) => {
 	if (props.output === "json" || props.output === "yaml") {
 		writer(props)
 			.write(
-				{ ...deployment, invocation_url: fn?.invocation_url },
+				{
+					...deployment,
+					invocation_url: fn?.invocation_url,
+					...(warnings.length > 0 ? { warnings } : {}),
+				},
 				{ fields: DEPLOY_RESULT_FIELDS },
 			)
 			.end();
@@ -860,23 +866,29 @@ const deploy = async (props: DeployProps) => {
 		}
 	}
 
-	emitDeployResult(props, resolved, resolvedFn);
+	const name = `Function deployment ${props.slug}/${resolved.id}`;
+	const unknown =
+		load?.kind === "unknown"
+			? `${name} was built, but whether it loads is unknown: ${load.reason}.`
+			: undefined;
+	emitDeployResult(props, resolved, resolvedFn, unknown ? [unknown] : []);
 
 	if (!props.wait) {
 		log.info(statusHint(props.slug, props.projectId, branchId));
 		return;
 	}
-	const name = `Function deployment ${props.slug}/${resolved.id}`;
 	if (resolved.status === "failed") {
 		throw new Error(
 			`${name} failed${resolved.error ? `: ${resolved.error}` : "."}\n` +
-				"Fix it and deploy again. If it works locally, pass every variable it reads with --env or --config-var.",
+				"Fix it and deploy again." +
+				(isLoadError(resolved.error)
+					? " If it loads locally, pass every variable it reads with --env or --config-var."
+					: ""),
 		);
 	}
-	if (load?.kind === "unknown") {
+	if (unknown) {
 		log.warning(
-			`${name} was built, but whether it loads is unknown: ${load.reason}. Call it to find out. ` +
-				statusHint(props.slug, props.projectId, branchId),
+			`${unknown} ${statusHint(props.slug, props.projectId, branchId)}`,
 		);
 		return;
 	}

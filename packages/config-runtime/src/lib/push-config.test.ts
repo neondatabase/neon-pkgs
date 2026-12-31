@@ -2292,7 +2292,7 @@ describe("pushConfig", () => {
 					);
 					expect(err.message).toContain("deploy again");
 					expect(err.details).toMatchObject({
-						applied: [{ identifier: "function:fn1" }],
+						applied: [],
 						deployments: [{ slug: "fn1", kind: "failed", error }],
 					});
 					return true;
@@ -2318,7 +2318,7 @@ describe("pushConfig", () => {
 			);
 
 			expect(result.warnings).toEqual([
-				`Function "fn1" deployment 1 was built, but whether it loads is unknown: the network is closed. Call it to find out, or check its status with \`neon functions get fn1 --project-id ${projectId} --branch br-main\`.`,
+				`Function "fn1" deployment 1 was built, but whether it loads is unknown: the network is closed. Call it to find out. Check its status with \`neon function get fn1 --project-id ${projectId} --branch br-main\`.`,
 			]);
 		});
 

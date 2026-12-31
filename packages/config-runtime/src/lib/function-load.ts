@@ -19,6 +19,8 @@ const LOAD_VERDICT_MS = 45_000;
  * within a few hundred milliseconds of the POST, so the first check comes soon and longer
  * builds back off to the steady interval. `override` is a fixed delay for every poll, so
  * tests can poll fast.
+ *
+ * @internal Shared with the Neon CLI.
  */
 export const deploymentPollDelay = (
 	attempt: number,
@@ -82,15 +84,28 @@ export async function waitForFunctionLoad({
 			error: `${error} Requests still go to this deployment and fail.`,
 		};
 	}
+	if (second.kind === "unknown") {
+		return {
+			kind: "unknown",
+			reason: `${second.reason}. Call it to find out`,
+		};
+	}
 	// By now Neon can have rejected this deployment, so the one before it can answer.
-	return second.kind === "loaded" && current?.id !== deploymentId
-		? { kind: "unknown", reason: "its status could not be read" }
-		: second;
+	return current?.id === deploymentId
+		? second
+		: { kind: "unknown", reason: "its status could not be read" };
 }
+
+/** How Neon starts the reason of a deployment that was built but doesn't load. */
+const LOAD_ERROR = "deployed bundle failed to load: ";
+
+/** Whether `error`, the reason of a failed deployment, is about loading and not the build. */
+export const isLoadError = (error: string | undefined): boolean =>
+	error?.startsWith(LOAD_ERROR) === true;
 
 function loadError(load: FunctionLoad): string | undefined {
 	return load.kind === "failed"
-		? `deployed bundle failed to load: ${load.error.replace(/\.?$/, ".")}`
+		? `${LOAD_ERROR}${load.error.replace(/\.?$/, ".")}`
 		: undefined;
 }
 

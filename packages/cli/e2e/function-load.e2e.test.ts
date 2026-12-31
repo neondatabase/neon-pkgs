@@ -72,9 +72,8 @@ describe.sequential("e2e — a deployed Function that can't load", () => {
 				error: expect.stringContaining(REASON),
 			},
 		]);
-		expect(
-			output.applied.map((c: { identifier: string }) => c.identifier),
-		).toEqual(expect.arrayContaining(["function:api", "function:feed"]));
+		// The one that failed is not listed as applied.
+		expect(output.applied).toMatchObject([{ identifier: "function:api" }]);
 	}, 180_000);
 
 	it("passes once the Function loads", async () => {

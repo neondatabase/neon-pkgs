@@ -106,7 +106,10 @@ describe("waitForFunctionLoad", () => {
 	});
 
 	test("stays unknown when nothing answers for the function", async () => {
-		expect((await wait([unknown], [completed])).outcome).toEqual(unknown);
+		expect((await wait([unknown], [completed])).outcome).toEqual({
+			kind: "unknown",
+			reason: "HTTP 403. Call it to find out",
+		});
 	});
 
 	test.each([

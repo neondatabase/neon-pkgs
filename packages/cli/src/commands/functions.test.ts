@@ -437,7 +437,7 @@ describe("functions", () => {
 				stderr:
 					"Function deployment triggered for function failfunc. " +
 					"ERROR: Function deployment failfunc/1 failed: Build failed: cannot resolve module left-pad " +
-					"Fix it and deploy again. If it works locally, pass every variable it reads with --env or --config-var.",
+					"Fix it and deploy again.",
 			},
 		);
 	});
@@ -469,7 +469,7 @@ describe("functions", () => {
 				stderr:
 					"Function deployment triggered for function noload. " +
 					"ERROR: Function deployment noload/2 failed: deployed bundle failed to load: FEED_KEY is not set. " +
-					"Fix it and deploy again. If it works locally, pass every variable it reads with --env or --config-var.",
+					"Fix it and deploy again. If it loads locally, pass every variable it reads with --env or --config-var.",
 			},
 		);
 
@@ -483,7 +483,7 @@ describe("functions", () => {
 	test("deploy warns when nothing says whether the built function loads", async ({
 		testCliCommand,
 	}) => {
-		await testCliCommand(
+		const { stdout } = await testCliCommand(
 			[
 				"functions",
 				"deploy",
@@ -497,6 +497,7 @@ describe("functions", () => {
 			],
 			{
 				mockDir: "single_org",
+				output: "json",
 				snapshot: false,
 				env: {
 					NEON_FUNCTIONS_POLL_INTERVAL_MS: "1",
@@ -508,6 +509,11 @@ describe("functions", () => {
 				),
 			},
 		);
+
+		expect(JSON.parse(stdout)).toMatchObject({
+			status: "completed",
+			warnings: [expect.stringContaining("whether it loads is unknown")],
+		});
 	});
 
 	test("deploy --wait times out when the deployment never becomes active", async ({

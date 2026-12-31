@@ -35,6 +35,8 @@ See [`@neon/config`](../config) for authoring the `neon.ts` policy these operate
 Omitting `dataApi` leaves an existing integration alone.
 For an existing Data API, `dataApi: { settings: { dbMaxRows: 500 } }` updates the row limit and preserves the other settings reported by the branch when the plan was built.
 
+`apply` / `pushConfig` wait until every Function they deploy is built and loads, and throw a `PlatformError` when one doesn't. `error.details.deployments` has each `slug` with the reason, and `error.details.applied` the changes that were made. When it can't be found out whether a Function loads, `result.warnings` says so. `waitForFunctionBuilds: false` skips the wait. A custom `NeonApi` adapter needs `getBranchFunction` and `checkBranchFunctionLoad` for it.
+
 ## Managed Better Auth
 
 When Auth is enabled, `pullConfig` and `inspect` return `auth: true` in `config` by default. Pass `authSettings: true` to read [Managed Better Auth settings](../config/README.md#managed-better-auth). Both omit custom social provider credentials, SMTP credentials, and enabled webhook destinations.

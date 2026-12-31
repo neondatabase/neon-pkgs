@@ -2135,7 +2135,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 					},
 					{ fields: [] },
 				);
-			} else {
+			} else if (applied.length > 0) {
 				out.text(
 					`${renderAppliedChanges(applied, "Applied before failure", { color: props.color !== false })}\n`,
 				);

@@ -86,6 +86,7 @@ export type {
 } from "./lib/function-load.js";
 export {
 	deploymentPollDelay,
+	isLoadError,
 	waitForFunctionLoad,
 } from "./lib/function-load.js";
 export {
