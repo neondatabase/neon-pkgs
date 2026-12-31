@@ -433,10 +433,16 @@ describe("functions new", () => {
 			"mailer-sdk ^9.0.0 (the template has 1.2.3)",
 		],
 		[
-			"a local one",
+			"a URL, which can hold a token",
+			"git+https://token@example.com/mailer.git",
+			undefined,
+			"mailer-sdk (the template has 1.2.3)",
+		],
+		[
+			"a local one, whose range is no version",
 			"workspace:*",
 			undefined,
-			"mailer-sdk workspace:* (the template has 1.2.3)",
+			"mailer-sdk (the template has 1.2.3)",
 		],
 	])("keeps a package that the project has: %s", async (_, declared, installed, kept) => {
 		const manifest = JSON.stringify({
@@ -464,6 +470,36 @@ describe("functions new", () => {
 		expect(formatNewFunctionDone(result)).toContain(
 			`  Kept       ${kept}\n`,
 		);
+	});
+
+	it("installs into the package.json that it creates next to neon.ts, whatever the one above has", async () => {
+		const app = join(workspace, "app");
+		mkdirSync(app);
+		writeFileSync(
+			join(workspace, "package.json"),
+			JSON.stringify({ dependencies: { "mailer-sdk": "^9.0.0" } }),
+		);
+		const calls: string[] = [];
+		const options = {
+			template: "mailer",
+			cwd: app,
+			run: async (_pm: string, args: string[]) => {
+				calls.push(args.join(" "));
+				return { ok: true as const };
+			},
+		};
+		expect(await run({ ...options, install: false })).toMatchObject({
+			dependencies: [],
+		});
+		rmSync(app, { recursive: true });
+		mkdirSync(app);
+		const result = await run({ ...options, install: true });
+		expect(existsSync(join(app, "package.json"))).toBe(true);
+		expect(result).toMatchObject({
+			dependencies: ["mailer-sdk@1.2.3"],
+			kept: [],
+		});
+		expect(calls.join("\n")).toContain("mailer-sdk@1.2.3");
 	});
 
 	it("keeps a package of the package.json that an install would change", async () => {

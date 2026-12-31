@@ -1,5 +1,6 @@
 import lt from "semver/functions/lt.js";
 import valid from "semver/functions/valid.js";
+import validRange from "semver/ranges/valid.js";
 import {
 	declaredRange,
 	installedVersion,
@@ -8,8 +9,11 @@ import {
 
 export type KeptPackage = {
 	name: string;
-	/** The installed version, or the range in package.json when it isn't installed. */
-	version: string;
+	/**
+	 * The installed version, or the range in package.json when it isn't installed. Undefined when
+	 * that is no range, because a URL there can hold a token.
+	 */
+	version?: string;
 	pinned: string;
 	isInstalled: boolean;
 	/** The installed version is older than the pin. */
@@ -28,7 +32,7 @@ export const keptPackages = (
 		const installed = installedVersion(dir, name);
 		return {
 			name,
-			version: installed ?? range,
+			version: installed ?? (validRange(range) ? range : undefined),
 			pinned,
 			isInstalled: installed !== undefined,
 			isOlder:

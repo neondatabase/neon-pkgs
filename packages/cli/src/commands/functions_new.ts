@@ -443,10 +443,6 @@ export const scaffoldFromTemplate = async (
 	if (envExample.contents !== undefined) {
 		writeFileSync(envExample.path, envExample.contents);
 	}
-	// The app already runs on its own versions, and an exact pin would replace them.
-	const installDir = manifestDir(projectRoot);
-	const dependencies = undeclaredPackages(installDir, template.dependencies);
-	const kept = keptPackages(installDir, template.dependencies);
 	const pm = resolvePackageManager(projectRoot);
 	const installHint = (packages: readonly string[], exact = false) =>
 		installCommandFrom(projectRoot, pm, packages, { exact });
@@ -456,7 +452,22 @@ export const scaffoldFromTemplate = async (
 		registration?.created && !template.python
 			? missingDependencies(projectRoot)
 			: [];
-	const packages = [...configPackages, ...dependencies];
+	// The app already runs on its own versions, and an exact pin would replace them.
+	const planPackages = (installs: boolean) => {
+		// Installing the config packages creates a missing package.json next to neon.ts.
+		const dir =
+			installs && configPackages.length > 0
+				? projectRoot
+				: manifestDir(projectRoot);
+		const dependencies = undeclaredPackages(dir, template.dependencies);
+		return {
+			dir,
+			dependencies,
+			kept: keptPackages(dir, template.dependencies),
+			packages: [...configPackages, ...dependencies],
+		};
+	};
+	let planned = planPackages(options.install ?? interactive);
 	let install = options.install === true;
 	if (options.install === undefined && interactive) {
 		if (template.python) {
@@ -465,14 +476,16 @@ export const scaffoldFromTemplate = async (
 					`Lock its dependencies with uv (\`uv lock\` in ${directory})?`,
 					true,
 				)) === true;
-		} else if (packages.length > 0) {
+		} else if (planned.packages.length > 0) {
 			install =
 				(await confirm(
-					`Install ${packages.join(", ")} with ${pm}?`,
+					`Install ${planned.packages.join(", ")} with ${pm}?`,
 					true,
 				)) === true;
 		}
 	}
+	if (!install) planned = planPackages(false);
+	const { dependencies, kept, packages } = planned;
 	let hasConfigPackages = true;
 	if (configPackages.length > 0) {
 		hasConfigPackages = await ensureConfigPackages(projectRoot, {
@@ -551,7 +564,7 @@ export const scaffoldFromTemplate = async (
 		next.push(installHint(dependencies, true));
 	}
 	if (dependencies.length === 0 && kept.some((one) => !one.isInstalled)) {
-		const command = commandFrom(installDir, formatInstallCommand(pm));
+		const command = commandFrom(planned.dir, formatInstallCommand(pm));
 		nextSteps.push(`Install the project's packages: \`${command}\``);
 		next.push(command);
 	}
@@ -759,11 +772,12 @@ export const formatNewFunctionDone = (result: ScaffoldedTemplate): string => {
 		rows.push({
 			label: "Kept",
 			value: result.kept
-				.map(({ name, version, pinned }) =>
-					version === pinned
-						? `${name} ${version}`
-						: `${name} ${version} (the template has ${pinned})`,
-				)
+				.map(({ name, version, pinned }) => {
+					const kept = version ? `${name} ${version}` : name;
+					return version === pinned
+						? kept
+						: `${kept} (the template has ${pinned})`;
+				})
 				.join(", "),
 		});
 	}
@@ -1008,8 +1022,8 @@ const printNewFunction = (
 					? { path: result.config.path, action: result.config.action }
 					: null,
 				dependencies: result.dependencies,
-				kept_dependencies: result.kept.map(
-					({ name, version }) => `${name}@${version}`,
+				kept_dependencies: result.kept.map(({ name, version }) =>
+					version ? `${name}@${version}` : name,
 				),
 				installed: result.install === "installed",
 				environment: result.environment,
