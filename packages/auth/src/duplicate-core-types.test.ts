@@ -28,10 +28,7 @@ const link = (target: string, at: string) => {
  * `@better-auth/core`, as pnpm and Yarn install it when the two packages see
  * different versions of its peer dependencies.
  */
-const createAppWithTwoCores = () => {
-	const app = realpathSync(
-		mkdtempSync(path.join(tmpdir(), "neon-auth-types-")),
-	);
+const createAppWithTwoCores = (app: string) => {
 	const appModules = path.join(app, "node_modules");
 	const neonAuth = path.join(appModules, "@neon", "auth");
 	const neonAuthModules = path.join(neonAuth, "node_modules");
@@ -65,6 +62,7 @@ const createAppWithTwoCores = () => {
 			);
 		}
 	}
+
 	for (const name of ["next", "react", "vitest", "@types/node"]) {
 		link(path.join(installed, name), path.join(appModules, name));
 	}
@@ -86,7 +84,6 @@ const createAppWithTwoCores = () => {
 			files: checks,
 		}),
 	);
-	return app;
 };
 
 const typeCheck = (app: string) =>
@@ -104,8 +101,11 @@ describe("@neon/auth declarations", () => {
 				"No dist. Run `pnpm --filter @neon/auth build` before this test.",
 			);
 		}
-		const app = createAppWithTwoCores();
+		const app = realpathSync(
+			mkdtempSync(path.join(tmpdir(), "neon-auth-types-")),
+		);
 		try {
+			createAppWithTwoCores(app);
 			expect(() => typeCheck(app)).not.toThrow();
 		} finally {
 			rmSync(app, { recursive: true, force: true });
