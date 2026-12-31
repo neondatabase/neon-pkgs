@@ -436,9 +436,84 @@ describe("functions", () => {
 				},
 				stderr:
 					"Function deployment triggered for function failfunc. " +
-					"ERROR: Function deployment failfunc/1 failed.",
+					"ERROR: Function deployment failfunc/1 failed: Build failed: cannot resolve module left-pad " +
+					"Fix it and deploy again.",
 			},
 		);
+	});
+
+	test("deploy exits 1 with the reason when the built function doesn't load", async ({
+		testCliCommand,
+	}) => {
+		const { stdout } = await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"noload",
+				"--src",
+				fnDir,
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				output: "json",
+				snapshot: false,
+				env: {
+					NEON_FUNCTIONS_POLL_INTERVAL_MS: "1",
+					NEON_ESBUILD_PATH: esbuildBin,
+				},
+				stderr:
+					"Function deployment triggered for function noload. " +
+					"ERROR: Function deployment noload/2 failed: deployed bundle failed to load: FEED_KEY is not set. " +
+					"Fix it and deploy again. If it loads locally, pass every variable it reads with --env or --config-var.",
+			},
+		);
+
+		expect(JSON.parse(stdout)).toMatchObject({
+			id: 2,
+			status: "failed",
+			error: "deployed bundle failed to load: FEED_KEY is not set.",
+		});
+	});
+
+	test("deploy warns when nothing says whether the built function loads", async ({
+		testCliCommand,
+	}) => {
+		const { stdout } = await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"blocked",
+				"--src",
+				fnDir,
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				output: "json",
+				snapshot: false,
+				env: {
+					NEON_FUNCTIONS_POLL_INTERVAL_MS: "1",
+					NEON_FUNCTIONS_POLL_TIMEOUT_MS: "1000",
+					NEON_ESBUILD_PATH: esbuildBin,
+				},
+				stderr: expect.stringMatching(
+					/WARNING: Function deployment blocked\/1 was built, but whether it loads is unknown: \S+ answered HTTP 403\. Call it to find out\. Check status with: neon function get blocked/,
+				),
+			},
+		);
+
+		expect(JSON.parse(stdout)).toMatchObject({
+			status: "completed",
+			warnings: [expect.stringContaining("whether it loads is unknown")],
+		});
 	});
 
 	test("deploy --wait times out when the deployment never becomes active", async ({

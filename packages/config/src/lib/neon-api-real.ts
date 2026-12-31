@@ -79,6 +79,7 @@ import {
 } from "./auth-settings.js";
 import { formatSuspendTimeout, parseSuspendTimeout } from "./duration.js";
 import { ErrorCode, PlatformError } from "./errors.js";
+import { checkFunctionLoad, type FunctionLoad } from "./function-load.js";
 import type {
 	ConfigureRealtimeInput,
 	CreateBranchInput,
@@ -1985,6 +1986,10 @@ class RealNeonApi implements NeonApi {
 			},
 			{ projectId },
 		);
+	}
+
+	checkBranchFunctionLoad(invocationUrl: string): Promise<FunctionLoad> {
+		return checkFunctionLoad(invocationUrl);
 	}
 
 	async updateBranchFunction(

@@ -11,7 +11,7 @@ export default function (req, res) {
       id: 'fn-flaky',
       slug: 'flaky',
       name: 'Flaky',
-      invocation_url: 'https://flaky.functions.neon.tech',
+      invocation_url: `http://${req.headers.host}/function-hosts/flaky/`,
       created_at: '2026-06-03T00:00:00Z',
       current_deployment: {
         id: 1,

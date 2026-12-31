@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
+	checkFunctionLoad,
 	DEFAULT_PYTHON_ENTRYPOINT,
 	FUNCTION_SOURCE_ENTRIES,
 	isPlatformError,
@@ -8,9 +9,13 @@ import {
 } from "@neon/config";
 import {
 	bundleAsIs,
+	deploymentPollDelay,
 	describeNativeFinding,
+	type FunctionLoadOutcome,
 	findUndeclaredNativePackages,
+	isLoadError,
 	resolveEsbuildEntry,
+	waitForFunctionLoad,
 	zipFunctionBundle,
 } from "@neon/config-runtime";
 import type yargs from "yargs";
@@ -142,23 +147,6 @@ const writeDeploymentErrorSection = (
 		);
 	}
 };
-
-// A fixed delay for every poll, so tests can poll fast.
-const POLL_INTERVAL_OVERRIDE_MS =
-	Number(process.env.NEON_FUNCTIONS_POLL_INTERVAL_MS) || undefined;
-const FIRST_POLL_DELAY_MS = 200;
-const POLL_INTERVAL_MS = 2000;
-
-/**
- * Delay before poll `attempt` (zero-based). A small function's deployment is usually done
- * within a few hundred milliseconds of the POST, so the first check comes soon and longer
- * builds back off to the steady interval.
- */
-export const deploymentPollDelay = (
-	attempt: number,
-	override: number | undefined = POLL_INTERVAL_OVERRIDE_MS,
-): number =>
-	override ?? Math.min(FIRST_POLL_DELAY_MS * 2 ** attempt, POLL_INTERVAL_MS);
 
 // Upper bound on --wait polling so the CLI never hangs (e.g. if our deployment
 // never shows up as current_deployment). Overridable so tests can time out fast;
@@ -352,7 +340,7 @@ export const builder = (argv: yargs.Argv) =>
 						},
 						wait: {
 							describe:
-								"Wait for the deployment to finish building",
+								"Wait until the deployment is built and loads. Use --no-wait to return once it is accepted",
 							type: "boolean",
 							default: true,
 						},
@@ -553,11 +541,16 @@ const emitDeployResult = (
 	props: DeployProps,
 	deployment: NeonFunctionDeployment,
 	fn: NeonFunction | undefined,
+	warnings: string[] = [],
 ) => {
 	if (props.output === "json" || props.output === "yaml") {
 		writer(props)
 			.write(
-				{ ...deployment, invocation_url: fn?.invocation_url },
+				{
+					...deployment,
+					invocation_url: fn?.invocation_url,
+					...(warnings.length > 0 ? { warnings } : {}),
+				},
 				{ fields: DEPLOY_RESULT_FIELDS },
 			)
 			.end();
@@ -579,6 +572,31 @@ const emitDeployResult = (
 const isTransient = (err: unknown): boolean =>
 	isNeonApiError(err) &&
 	(err.status === undefined || err.status === 404 || err.status >= 500);
+
+const waitForLoad = (
+	props: DeployProps,
+	branchId: string,
+	invocationUrl: string,
+	deploymentId: number,
+): Promise<FunctionLoadOutcome> =>
+	waitForFunctionLoad({
+		deploymentId,
+		load: () => checkFunctionLoad(invocationUrl),
+		readDeployment: async () => {
+			try {
+				const fn = await getFunction(
+					props.apiClient,
+					props.projectId,
+					branchId,
+					props.slug,
+				);
+				return fn.current_deployment;
+			} catch (err: unknown) {
+				if (isTransient(err)) return undefined;
+				throw err;
+			}
+		},
+	});
 
 const isFile = (path: string): boolean =>
 	statSync(path, { throwIfNoEntry: false })?.isFile() === true;
@@ -834,25 +852,52 @@ const deploy = async (props: DeployProps) => {
 		);
 	}
 
-	emitDeployResult(props, resolved, resolvedFn);
+	// `completed` says that the code was built. Whether it also loads, Neon finds out later.
+	let load: FunctionLoadOutcome | undefined;
+	if (props.wait && resolved.status === "completed") {
+		const url = resolvedFn?.invocation_url;
+		load = url
+			? await waitForLoad(props, branchId, url, resolved.id)
+			: { kind: "unknown", reason: "Neon gave it no URL" };
+		if (load.kind === "failed") {
+			// Neon can leave a deployment that doesn't load at `completed`, and a script
+			// that reads the status has to see the failure.
+			resolved = { ...resolved, status: "failed", error: load.error };
+		}
+	}
+
+	const name = `Function deployment ${props.slug}/${resolved.id}`;
+	const unknown =
+		load?.kind === "unknown"
+			? `${name} was built, but whether it loads is unknown: ${load.reason}.`
+			: undefined;
+	emitDeployResult(props, resolved, resolvedFn, unknown ? [unknown] : []);
 
 	if (!props.wait) {
 		log.info(statusHint(props.slug, props.projectId, branchId));
 		return;
 	}
+	if (resolved.status === "failed") {
+		throw new Error(
+			`${name} failed${resolved.error ? `: ${resolved.error}` : "."}\n` +
+				"Fix it and deploy again." +
+				(isLoadError(resolved.error)
+					? " If it loads locally, pass every variable it reads with --env or --config-var."
+					: ""),
+		);
+	}
+	if (unknown) {
+		log.warning(
+			`${unknown} ${statusHint(props.slug, props.projectId, branchId)}`,
+		);
+		return;
+	}
 	if (resolved.status === "completed") {
 		// The table already shows the completed status.
 		if (props.output === "json" || props.output === "yaml") {
-			log.info(
-				`Function deployment ${props.slug}/${resolved.id} completed.`,
-			);
+			log.info(`${name} completed.`);
 		}
 		return;
-	}
-	if (resolved.status === "failed") {
-		throw new Error(
-			`Function deployment ${props.slug}/${resolved.id} failed.`,
-		);
 	}
 
 	// --wait, new version appeared but the deadline hit before it finished.

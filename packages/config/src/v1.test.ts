@@ -66,6 +66,7 @@ describe("@neon/config public value surface", () => {
 			  "authoredAiGateway",
 			  "authoredBuckets",
 			  "authoredFunctions",
+			  "checkFunctionLoad",
 			  "createNeonApiFromOptions",
 			  "createRealNeonApi",
 			  "credentialScopesSatisfied",

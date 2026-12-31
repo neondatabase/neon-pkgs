@@ -12,6 +12,7 @@ import type {
 	DataApiSettings,
 	DeployFunctionInput,
 	EnableDataApiInput,
+	FunctionLoad,
 	GetConnectionUriInput,
 	NeonApi,
 	NeonAuthSettingsSnapshot,
@@ -1248,6 +1249,16 @@ export class FakeNeonApi implements NeonApi {
 			);
 		}
 		return clone(fn);
+	}
+
+	async checkBranchFunctionLoad(
+		invocationUrl: string,
+	): Promise<FunctionLoad> {
+		this.history.push({
+			method: "checkBranchFunctionLoad",
+			args: [invocationUrl],
+		});
+		return { kind: "loaded" };
 	}
 
 	async updateBranchFunction(

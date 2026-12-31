@@ -2,6 +2,7 @@ import type {
 	AuthMutation,
 	NeonAuthSettingsSnapshot,
 } from "./auth-settings.js";
+import type { FunctionLoad } from "./function-load.js";
 import type {
 	AuthConfig,
 	BucketAccessLevel,
@@ -705,6 +706,14 @@ export interface NeonApi {
 		branchId: string,
 		slug: string,
 	): Promise<NeonFunctionSnapshot>;
+
+	/**
+	 * Load the function at `invocationUrl` without calling its handler. Neon reports a
+	 * deployment as `completed` once it is built, and changes that to `failed` later when
+	 * the code can't load, so apply asks for this first. Optional so a pre-feature adapter
+	 * still type-checks; without it, apply warns that it did not check.
+	 */
+	checkBranchFunctionLoad?(invocationUrl: string): Promise<FunctionLoad>;
 
 	/**
 	 * Set a function's display name. A deployment carries no name, so the first one names

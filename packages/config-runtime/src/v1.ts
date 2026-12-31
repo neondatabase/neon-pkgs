@@ -79,6 +79,16 @@ export {
 export type { FunctionBundler } from "./lib/function-bundle.js";
 // ─── Function bundling (esbuild + zip) ────────────────────────────────────────
 export { buildFunctionBundle } from "./lib/function-bundle.js";
+// ─── Waiting for a deployed function to load (consumed by the CLI) ────────────
+export type {
+	FunctionLoadOutcome,
+	WaitForFunctionLoadOptions,
+} from "./lib/function-load.js";
+export {
+	deploymentPollDelay,
+	isLoadError,
+	waitForFunctionLoad,
+} from "./lib/function-load.js";
 export {
 	bundleAsIs,
 	resolveEsbuildEntry,

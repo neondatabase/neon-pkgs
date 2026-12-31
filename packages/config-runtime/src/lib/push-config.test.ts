@@ -2220,7 +2220,8 @@ describe("pushConfig", () => {
 				}),
 			);
 
-			expect(reads).toBe(3);
+			// The last read follows the check that the function loads.
+			expect(reads).toBe(4);
 			expect(
 				result.applied.find((c) => c.identifier === "function:fn1")
 					?.details?.invocationUrl,
@@ -2262,6 +2263,110 @@ describe("pushConfig", () => {
 					return true;
 				}),
 			);
+		});
+
+		test("fails the apply when a built function doesn't load", async () => {
+			const { api, projectId } = seededFake();
+			const error = "deployed bundle failed to load: KEY is not set.";
+			api.checkBranchFunctionLoad = async () => ({
+				kind: "failed",
+				error: "KEY is not set.",
+			});
+			stubFunctionDeploymentReads(api, "fn1", [
+				{ id: 1, status: "completed" },
+				{ id: 1, status: "completed" },
+				{ id: 1, status: "failed", error },
+			]);
+
+			await withFastFunctionPoll(() =>
+				expect(
+					pushConfig(helloConfig(), {
+						api,
+						projectId,
+						branchId: "br-main",
+					}),
+				).rejects.toSatisfy((err: unknown) => {
+					if (!(err instanceof PlatformError)) return false;
+					expect(err.message).toContain(
+						`"fn1" deployment 1 failed: ${error}`,
+					);
+					expect(err.message).toContain("deploy again");
+					expect(err.details).toMatchObject({
+						applied: [],
+						deployments: [{ slug: "fn1", kind: "failed", error }],
+					});
+					return true;
+				}),
+			);
+		});
+
+		test("warns when nothing says whether a built function loads", async () => {
+			const { api, projectId } = seededFake();
+			api.checkBranchFunctionLoad = async () => ({
+				kind: "unknown",
+				reason: "the network is closed",
+			});
+
+			const result = await withFastFunctionPoll(
+				() =>
+					pushConfig(helloConfig(), {
+						api,
+						projectId,
+						branchId: "br-main",
+					}),
+				{ timeoutMs: "20" },
+			);
+
+			expect(result.warnings).toEqual([
+				`Function "fn1" deployment 1 was built, but whether it loads is unknown: the network is closed. Call it to find out. Check its status with \`neon function get fn1 --project-id ${projectId} --branch br-main\`.`,
+			]);
+		});
+
+		test("names a function with an unknown result next to one that failed", async () => {
+			const { api, projectId } = seededFake();
+			api.checkBranchFunctionLoad = async (url) =>
+				url.endsWith("/fn1")
+					? { kind: "failed", error: "KEY is not set." }
+					: { kind: "unknown", reason: "the network is closed" };
+			const config = defineConfig({
+				functions: {
+					fn1: { name: "One", source: fnSource },
+					fn2: { name: "Two", source: fnSource },
+				},
+			});
+
+			await withFastFunctionPoll(
+				() =>
+					expect(
+						pushConfig(config, {
+							api,
+							projectId,
+							branchId: "br-main",
+						}),
+					).rejects.toThrow(
+						/"fn1" deployment 1 failed: .*KEY is not set\.[\s\S]*"fn2" deployment 1 was built, but whether it loads is unknown: the network is closed/,
+					),
+				{ timeoutMs: "20" },
+			);
+		});
+
+		test("warns when the adapter cannot check whether a function loads", async () => {
+			const { api, projectId } = seededFake();
+			Object.defineProperty(api, "checkBranchFunctionLoad", {
+				value: undefined,
+			});
+
+			const { warnings } = await pushConfig(helloConfig(), {
+				api,
+				projectId,
+				branchId: "br-main",
+			});
+
+			expect(warnings).toEqual([
+				expect.stringContaining(
+					"does not implement checkBranchFunctionLoad",
+				),
+			]);
 		});
 
 		test("fails the apply when the build is still running at the timeout", async () => {
@@ -2307,7 +2412,7 @@ describe("pushConfig", () => {
 				}),
 			);
 
-			expect(reads).toBe(2);
+			expect(reads).toBe(3);
 		});
 
 		test("fails the apply when a status read is refused", async () => {
@@ -2391,7 +2496,7 @@ describe("pushConfig", () => {
 					return true;
 				}),
 			);
-			expect(fn1Reads).toBe(3);
+			expect(fn1Reads).toBe(4);
 		});
 
 		test("fails the apply when a newer deployment replaced this one", async () => {
@@ -3041,6 +3146,44 @@ describe("pushConfig", () => {
 					entityId: "fn1",
 				}),
 			],
+		);
+	});
+
+	test("does not retarget onto a function that was built but can't load", async () => {
+		const { api, projectId } = seededFake();
+		api.seedCustomDomain(projectId, "br-main", {
+			domain: "docs.example.com",
+			entityType: "function",
+			entityId: "fn1",
+			cnameTarget: "edge.example",
+		});
+		api.checkBranchFunctionLoad = async (url) =>
+			url.endsWith("/fn2")
+				? { kind: "failed", error: "KEY is not set." }
+				: { kind: "loaded" };
+		const config = defineConfig({
+			functions: {
+				fn1: { name: "Hello", source: fnSource },
+				fn2: {
+					name: "Other",
+					source: fnSource,
+					customDomains: ["docs.example.com"],
+				},
+			},
+		});
+
+		await expect(
+			pushConfig(config, {
+				api,
+				projectId,
+				branchId: "br-main",
+				updateExisting: true,
+			}),
+		).rejects.toThrow(
+			/"fn2" can't load \(KEY is not set\.\); left the previous/,
+		);
+		expect(await api.listBranchCustomDomains(projectId, "br-main")).toEqual(
+			[expect.objectContaining({ entityId: "fn1" })],
 		);
 	});
 

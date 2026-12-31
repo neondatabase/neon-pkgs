@@ -218,6 +218,22 @@ describe("getErrorAnalyticsEventProperties", () => {
 		);
 	});
 
+	it.each([
+		'  • "a" deployment 1 failed: deployed bundle failed to load: ',
+		"Function deployment a/1 failed: ",
+		'Function "a" can\'t load ',
+	])("drops why a Function failed, which can quote a secret: %s", (lead) => {
+		const properties = getErrorAnalyticsEventProperties(
+			new Error(
+				`${lead}Invalid key sk-secret.\n  • postgres://u:pw@host/db\nFix it and deploy again.`,
+			),
+			"UNKNOWN_ERROR",
+		);
+
+		expect(properties.message).toBe(`${lead}<redacted>`);
+		expect(properties.stack).not.toMatch(/sk-secret|postgres:/);
+	});
+
 	it("drops a function name that was rejected, and the one suggested for it", () => {
 		const { message, stack } = getErrorAnalyticsEventProperties(
 			new Error(

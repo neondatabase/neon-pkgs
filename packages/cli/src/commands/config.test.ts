@@ -19,6 +19,7 @@ import type {
 	CreateBucketInput,
 	CreateCredentialInput,
 	DeployFunctionInput,
+	FunctionLoad,
 	GetConnectionUriInput,
 	NeonAuthSnapshot,
 	NeonBranchSnapshot,
@@ -362,6 +363,10 @@ class FakeNeonApi implements NeonApi {
 			throw new Error(`Function ${slug} was not found.`);
 		}
 		return fn;
+	}
+
+	async checkBranchFunctionLoad(): Promise<FunctionLoad> {
+		return { kind: "loaded" };
 	}
 
 	async updateBranchFunction(
@@ -1414,11 +1419,39 @@ describe("config commands", () => {
 			);
 
 			expect(stderr).toContain(
-				"Waiting for Function builds to finish: hello…",
+				"Waiting for Functions to build and load: hello…",
 			);
 			expect(String(failure)).toMatch(
 				/"hello" deployment 1 did not complete within/,
 			);
+		});
+
+		it("writes what was applied and each Function that doesn't load as JSON", async () => {
+			const { stream, read } = captureOut();
+			const api = new FakeNeonApi();
+			api.checkBranchFunctionLoad = async () => ({
+				kind: "failed",
+				error: "KEY is not set.",
+			});
+
+			await expect(
+				withPollTimeout(() =>
+					applyCmd({
+						...baseProps(api, stream),
+						config: writeHelloConfig(),
+					}),
+				),
+			).rejects.toThrow(
+				/"hello" deployment 1 failed: .*KEY is not set\./,
+			);
+
+			expect(JSON.parse(read())).toMatchObject({
+				applied: [],
+				deployments: [
+					{ slug: "hello", deploymentId: 1, kind: "failed" },
+				],
+				error: expect.stringContaining("KEY is not set."),
+			});
 		});
 
 		it("--no-wait returns while the build is still running", async () => {
@@ -1435,7 +1468,7 @@ describe("config commands", () => {
 				),
 			);
 
-			expect(stderr).not.toContain("Waiting for Function builds");
+			expect(stderr).not.toContain("Waiting for Functions");
 			expect(read()).toContain(
 				`https://${BRANCH_ID}.fake.neon.tech/functions/hello`,
 			);
