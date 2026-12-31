@@ -244,6 +244,14 @@ export const getProject = <ThrowOnError extends boolean = false>(options: Option
  * Updates the specified project.
  * Configurable properties include the project name, default compute settings, history retention period, and IP allowlist.
  *
+ * For an organization-owned project, you need admin access to the organization, not just the project,
+ * to include `allowed_ips`, `block_public_connections`, or `block_vpc_connections` in `project.settings`.
+ * Use an organization-wide API key, an organization admin's personal API key, or an OAuth token
+ * with project write access on behalf of an organization admin.
+ *
+ * With a project-scoped API key, including any of these fields causes the entire request to fail
+ * with `404 Not Found`, even if the values are unchanged. Omit these fields when updating other settings.
+ *
  */
 export const updateProject = <ThrowOnError extends boolean = false>(options: Options<UpdateProjectData, ThrowOnError>): RequestResult<UpdateProjectResponses, UpdateProjectErrors, ThrowOnError> => (options.client ?? client).patch<UpdateProjectResponses, UpdateProjectErrors, ThrowOnError>({
     security: [{

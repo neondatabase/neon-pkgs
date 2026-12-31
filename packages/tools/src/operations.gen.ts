@@ -844,7 +844,7 @@ export const operationFactories = {
 				inputSchema: z.strictObject({
 	"org_id": zod.zCreateOrgApiKeyPath.shape["org_id"].describe("Organization id."),
 	"key_name": zod.zCreateOrgApiKeyBody.shape["key_name"],
-	"project_id": zod.zCreateOrgApiKeyBody.shape["project_id"],
+	"project_id": zod.zCreateOrgApiKeyBody.shape["project_id"].describe("Limits the key to one project without granting org admin permissions."),
 }),
 				annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
 				requiresApproval: true,
@@ -6202,7 +6202,7 @@ export const operationFactories = {
 				description: "Updates the specified project.",
 				inputSchema: z.strictObject({
 	"project_id": zod.zUpdateProjectPath.shape["project_id"].describe("Project id."),
-	"settings": zod.zUpdateProjectBody.shape["project"].shape["settings"],
+	"settings": zod.zUpdateProjectBody.shape["project"].shape["settings"].describe("On org projects, allowed_ips, block_public_connections and block_vpc_connections require org admin access. With a project-scoped key, omit all three even if unchanged to avoid a 404."),
 	"name": zod.zUpdateProjectBody.shape["project"].shape["name"],
 	"default_endpoint_settings": zod.zUpdateProjectBody.shape["project"].shape["default_endpoint_settings"],
 	"history_retention_seconds": zod.zUpdateProjectBody.shape["project"].shape["history_retention_seconds"],

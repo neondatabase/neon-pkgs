@@ -190,7 +190,10 @@ export type ApiKeyCreateRequest = {
 
 export type OrgApiKeyCreateRequest = ApiKeyCreateRequest & {
     /**
-     * If set, the API key can access only this project
+     * If set, the API key can access only this project. A project-scoped key doesn't inherit
+     * its creator's organization admin permissions. It can't change the project's IP allowlist
+     * or control access over the public internet or a VPC.
+     *
      */
     project_id?: string;
 };

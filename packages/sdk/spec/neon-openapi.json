@@ -843,7 +843,7 @@
             },
             "patch": {
                 "summary": "Update project",
-                "description": "Updates the specified project.\nConfigurable properties include the project name, default compute settings, history retention period, and IP allowlist.\n",
+                "description": "Updates the specified project.\nConfigurable properties include the project name, default compute settings, history retention period, and IP allowlist.\n\nFor an organization-owned project, you need admin access to the organization, not just the project,\nto include `allowed_ips`, `block_public_connections`, or `block_vpc_connections` in `project.settings`.\nUse an organization-wide API key, an organization admin's personal API key, or an OAuth token\nwith project write access on behalf of an organization admin.\n\nWith a project-scoped API key, including any of these fields causes the entire request to fail\nwith `404 Not Found`, even if the values are unchanged. Omit these fields when updating other settings.\n",
                 "tags": [
                     "Project"
                 ],
@@ -6243,6 +6243,7 @@
                     "Branch"
                 ],
                 "operationId": "resetProjectBranchRolePassword",
+                "parameters": [],
                 "responses": {
                     "200": {
                         "description": "Reset the password for the specified role",
@@ -11548,7 +11549,7 @@
                             "project_id": {
                                 "type": "string",
                                 "pattern": "^[a-z0-9-]{1,60}$",
-                                "description": "If set, the API key can access only this project"
+                                "description": "If set, the API key can access only this project. A project-scoped key doesn't inherit\nits creator's organization admin permissions. It can't change the project's IP allowlist\nor control access over the public internet or a VPC.\n"
                             }
                         }
                     }

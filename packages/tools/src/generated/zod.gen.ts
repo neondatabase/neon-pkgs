@@ -97,7 +97,7 @@ export const zApiKeyCreateRequest = z.strictObject({
 });
 
 export const zOrgApiKeyCreateRequest = zApiKeyCreateRequest.merge(z.strictObject({
-    project_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("If set, the API key can access only this project").optional()
+    project_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("If set, the API key can access only this project.").optional()
 }));
 
 export const zApiKeyCreateResponse = z.strictObject({

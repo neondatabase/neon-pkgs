@@ -11,6 +11,9 @@
 		"scopes": "Capabilities to grant. The credential may only perform actions in these scopes.",
 		"expires_at": "When the credential stops working, 1 minute to 365 days from now. Omit for a credential that never expires."
 	},
+	"createOrgApiKey": {
+		"project_id": "Limits the key to one project without granting org admin permissions."
+	},
 	"createProjectBranchDataAPI": {
 		"add_default_grants": "Grants the authenticated role read and write access to public-schema tables, including tables the database owner creates later. Without it, the Data API can read no table until you GRANT access. Never grants anonymous."
 	},
@@ -90,6 +93,9 @@
 	},
 	"updateNeonAuthOAuthProviderPlugin": {
 		"mcp": "Needs resource; resource \"\" removes the MCP configuration. Omitted booleans keep their value. Prefer client_id_metadata_documents over the deprecated dynamic_registration."
+	},
+	"updateProject": {
+		"settings": "On org projects, allowed_ips, block_public_connections and block_vpc_connections require org admin access. With a project-scoped key, omit all three even if unchanged to avoid a 404."
 	},
 	"updateProjectBranch": {
 		"expires_at": "The timestamp when the branch is scheduled to expire and be automatically deleted."
