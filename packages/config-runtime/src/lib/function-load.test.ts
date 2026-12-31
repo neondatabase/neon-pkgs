@@ -87,7 +87,7 @@ describe("waitForFunctionLoad", () => {
 
 		expect(outcome).toEqual({
 			kind: "failed",
-			error: "no key. Requests still go to this deployment and fail.",
+			error: "deployed bundle failed to load: no key. Requests still go to this deployment and fail.",
 		});
 		expect(asked).toBe(2);
 	});
@@ -109,10 +109,23 @@ describe("waitForFunctionLoad", () => {
 		expect((await wait([unknown], [completed])).outcome).toEqual(unknown);
 	});
 
-	test("reports a deployment that was replaced before it loaded", async () => {
+	test.each([
+		[loaded, [{ id: 3, status: "building" }]],
+		[failed, [completed, { id: 3, status: "completed" }]],
+	] as const)("doesn't know about a deployment that was replaced", async (load, reads) => {
+		expect((await wait([load], [...reads])).outcome).toEqual({
+			kind: "unknown",
+			reason: "deployment 3 replaced it",
+		});
+	});
+
+	test("keeps the reason of the answer when Neon's verdict has none", async () => {
 		expect(
-			(await wait([failed], [completed, { id: 3, status: "building" }]))
+			(await wait([failed], [completed, { id: 2, status: "failed" }]))
 				.outcome,
-		).toEqual({ kind: "superseded", currentId: 3 });
+		).toEqual({
+			kind: "failed",
+			error: "deployed bundle failed to load: no key.",
+		});
 	});
 });

@@ -38,7 +38,6 @@ export interface WaitForFunctionLoadOptions {
 export type FunctionLoadOutcome =
 	| { kind: "loaded" }
 	| { kind: "failed"; error?: string }
-	| { kind: "superseded"; currentId: number }
 	| { kind: "unknown"; reason: string };
 
 /**
@@ -55,10 +54,15 @@ export async function waitForFunctionLoad(
 		Date.now() + Math.min(limit || LOAD_VERDICT_MS, LOAD_VERDICT_MS);
 	for (let isLast = false; ; isLast = true) {
 		const load = await options.load();
-		// Read after the answer: once Neon has rejected this deployment, the one before
-		// it answers.
-		let verdict = await readVerdict(options);
-		if (load.kind === "loaded" && verdict?.kind !== "failed") return load;
+		const reason =
+			load.kind === "failed"
+				? `deployed bundle failed to load: ${load.error.replace(/\.?$/, ".")}`
+				: undefined;
+		// Read after the answer: once Neon has rejected or replaced this deployment,
+		// another one answers.
+		let verdict = await readVerdict(options, reason);
+		if (verdict) return verdict;
+		if (load.kind === "loaded") return load;
 		for (
 			let attempt = 0;
 			!verdict && !isLast && Date.now() < deadline;
@@ -67,32 +71,32 @@ export async function waitForFunctionLoad(
 			await new Promise((resolve) =>
 				setTimeout(resolve, deploymentPollDelay(attempt)),
 			);
-			verdict = await readVerdict(options);
+			verdict = await readVerdict(options, reason);
 		}
 		if (verdict) return verdict;
 		if (!isLast) continue;
-		if (load.kind !== "failed") return load;
+		if (load.kind === "unknown") return load;
 		return {
 			kind: "failed",
-			error: `${load.error.replace(/\.?$/, ".")} Requests still go to this deployment and fail.`,
+			error: `${reason} Requests still go to this deployment and fail.`,
 		};
 	}
 }
 
-async function readVerdict({
-	deploymentId,
-	readDeployment,
-}: WaitForFunctionLoadOptions): Promise<
-	Extract<FunctionLoadOutcome, { kind: "failed" | "superseded" }> | undefined
-> {
+/** What the status says, or `undefined` while it is still `completed`. */
+async function readVerdict(
+	{ deploymentId, readDeployment }: WaitForFunctionLoadOptions,
+	loadError: string | undefined,
+): Promise<FunctionLoadOutcome | undefined> {
 	const current = await readDeployment();
 	if (current === undefined || current.id < deploymentId) return undefined;
 	if (current.id > deploymentId) {
-		return { kind: "superseded", currentId: current.id };
+		return {
+			kind: "unknown",
+			reason: `deployment ${current.id} replaced it`,
+		};
 	}
 	if (current.status !== "failed") return undefined;
-	return {
-		kind: "failed",
-		...(current.error === undefined ? {} : { error: current.error }),
-	};
+	const error = current.error ?? loadError;
+	return { kind: "failed", ...(error === undefined ? {} : { error }) };
 }

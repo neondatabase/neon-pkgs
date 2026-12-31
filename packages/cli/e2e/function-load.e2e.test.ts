@@ -12,6 +12,7 @@ import {
 
 const WORKS = `export default () => new Response("ok");\n`;
 const BROKEN = `if (!process.env.FEED_KEY) throw new Error("FEED_KEY is not set.");\n${WORKS}`;
+const REASON = "deployed bundle failed to load: FEED_KEY is not set.";
 
 /**
  * Neon calls a Function `completed` once it is built. If it doesn't load, the status usually
@@ -59,7 +60,7 @@ describe.sequential("e2e — a deployed Function that can't load", () => {
 
 		expect(result.code).toBe(1);
 		expect(result.stderr).toMatch(
-			/"feed" deployment 1 failed: .*FEED_KEY is not set\./,
+			/"feed" deployment 1 failed: deployed bundle failed to load: FEED_KEY is not set\./,
 		);
 		expect(result.stderr).not.toContain('"api" deployment');
 		const output = JSON.parse(result.stdout);
@@ -68,7 +69,7 @@ describe.sequential("e2e — a deployed Function that can't load", () => {
 				slug: "feed",
 				deploymentId: 1,
 				kind: "failed",
-				error: expect.stringContaining("FEED_KEY is not set."),
+				error: expect.stringContaining(REASON),
 			},
 		]);
 		expect(
@@ -98,10 +99,10 @@ describe.sequential("e2e — a deployed Function that can't load", () => {
 		);
 
 		expect(result.code).toBe(1);
-		expect(result.stderr).toContain("FEED_KEY is not set.");
+		expect(result.stderr).toContain(REASON);
 		expect(JSON.parse(result.stdout)).toMatchObject({
 			status: "failed",
-			error: expect.stringContaining("FEED_KEY is not set."),
+			error: expect.stringContaining(REASON),
 		});
 	}, 180_000);
 });

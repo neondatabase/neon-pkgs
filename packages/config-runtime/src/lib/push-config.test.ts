@@ -2318,8 +2318,36 @@ describe("pushConfig", () => {
 			);
 
 			expect(result.warnings).toEqual([
-				`Function "fn1" is deployed, but whether it loads is unknown: the network is closed. Call it to find out, or check its status with \`neon functions get fn1 --project-id ${projectId} --branch br-main\`.`,
+				`Function "fn1" deployment 1 was built, but whether it loads is unknown: the network is closed. Call it to find out, or check its status with \`neon functions get fn1 --project-id ${projectId} --branch br-main\`.`,
 			]);
+		});
+
+		test("names a function with an unknown result next to one that failed", async () => {
+			const { api, projectId } = seededFake();
+			api.checkBranchFunctionLoad = async (url) =>
+				url.endsWith("/fn1")
+					? { kind: "failed", error: "KEY is not set." }
+					: { kind: "unknown", reason: "the network is closed" };
+			const config = defineConfig({
+				functions: {
+					fn1: { name: "One", source: fnSource },
+					fn2: { name: "Two", source: fnSource },
+				},
+			});
+
+			await withFastFunctionPoll(
+				() =>
+					expect(
+						pushConfig(config, {
+							api,
+							projectId,
+							branchId: "br-main",
+						}),
+					).rejects.toThrow(
+						/"fn1" deployment 1 failed: .*KEY is not set\.[\s\S]*"fn2" deployment 1 was built, but whether it loads is unknown: the network is closed/,
+					),
+				{ timeoutMs: "20" },
+			);
 		});
 
 		test("warns when the adapter cannot check whether a function loads", async () => {

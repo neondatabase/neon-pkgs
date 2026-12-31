@@ -567,7 +567,6 @@ const isTransient = (err: unknown): boolean =>
 	isNeonApiError(err) &&
 	(err.status === undefined || err.status === 404 || err.status >= 500);
 
-/** Waits until it is known whether the built deployment `deploymentId` loads. */
 const waitForLoad = (
 	props: DeployProps,
 	branchId: string,
@@ -848,19 +847,12 @@ const deploy = async (props: DeployProps) => {
 	}
 
 	// `completed` says that the code was built. Whether it also loads, Neon finds out later.
-	// Without a URL there is nothing to ask.
-	let load: FunctionLoadOutcome = { kind: "loaded" };
-	if (
-		props.wait &&
-		resolved.status === "completed" &&
-		resolvedFn?.invocation_url
-	) {
-		load = await waitForLoad(
-			props,
-			branchId,
-			resolvedFn.invocation_url,
-			resolved.id,
-		);
+	let load: FunctionLoadOutcome | undefined;
+	if (props.wait && resolved.status === "completed") {
+		const url = resolvedFn?.invocation_url;
+		load = url
+			? await waitForLoad(props, branchId, url, resolved.id)
+			: { kind: "unknown", reason: "Neon gave it no URL" };
 		if (load.kind === "failed") {
 			// Neon can leave a deployment that doesn't load at `completed`, and a script
 			// that reads the status has to see the failure.
@@ -881,14 +873,9 @@ const deploy = async (props: DeployProps) => {
 				"Fix it and deploy again. If it works locally, pass every variable it reads with --env or --config-var.",
 		);
 	}
-	if (load.kind === "superseded") {
-		throw new Error(
-			`${name} was replaced by deployment ${load.currentId} before it was known whether it loads.`,
-		);
-	}
-	if (load.kind === "unknown") {
+	if (load?.kind === "unknown") {
 		log.warning(
-			`${name} completed, but whether it loads is unknown: ${load.reason}. Call it to find out. ` +
+			`${name} was built, but whether it loads is unknown: ${load.reason}. Call it to find out. ` +
 				statusHint(props.slug, props.projectId, branchId),
 		);
 		return;

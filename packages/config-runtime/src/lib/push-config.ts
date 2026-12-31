@@ -1602,8 +1602,9 @@ async function pollFunctionLoad(
 	invocationUrl: string,
 ): Promise<DeploymentOutcome> {
 	const { api, get, projectId, branchId, slug, deploymentId } = args;
-	// Empty when the branch has no host for its functions, so no request can reach one.
-	if (invocationUrl === "") return { kind: "completed" };
+	if (invocationUrl === "") {
+		return { kind: "unknown", reason: "Neon gave it no URL" };
+	}
 	const load = api.checkBranchFunctionLoad;
 	if (!load) {
 		return {
@@ -1731,17 +1732,19 @@ async function waitForFunctionBuilds(
 					},
 				];
 			}
-			if (result.value.kind === "completed") return [];
-			if (result.value.kind === "unknown") {
-				ctx.warnings.push(
-					`Function ${JSON.stringify(slug)} is deployed, but whether it loads is unknown: ${result.value.reason}. Call it to find out, or check its status with \`neon functions get ${slug} --project-id ${ctx.remoteProjectId} --branch ${branchId}\`.`,
-				);
-				return [];
-			}
-			return [{ slug, deploymentId, outcome: result.value }];
+			return result.value.kind === "completed"
+				? []
+				: [{ slug, deploymentId, outcome: result.value }];
 		},
 	);
-	if (unfinished.length === 0) return;
+	if (unfinished.every(({ outcome }) => outcome.kind === "unknown")) {
+		for (const { slug, deploymentId, outcome } of unfinished) {
+			ctx.warnings.push(
+				`Function ${JSON.stringify(slug)} deployment ${deploymentId} ${describeUnfinished(outcome)}. Call it to find out, or check its status with \`neon functions get ${slug} --project-id ${ctx.remoteProjectId} --branch ${branchId}\`.`,
+			);
+		}
+		return;
+	}
 	const firstReadError = settled.find(
 		(result) => result.status === "rejected",
 	);
@@ -1776,7 +1779,7 @@ async function waitForFunctionBuilds(
 }
 
 type UnfinishedOutcome =
-	| Exclude<DeploymentOutcome, { kind: "completed" | "unknown" }>
+	| Exclude<DeploymentOutcome, { kind: "completed" }>
 	| { kind: "unreadable"; error: string };
 
 type UnfinishedDeployment = {
@@ -1802,6 +1805,8 @@ function describeUnfinished(outcome: UnfinishedOutcome): string {
 		}
 		case "unreadable":
 			return `has an unknown status: ${outcome.error}`;
+		case "unknown":
+			return `was built, but whether it loads is unknown: ${outcome.reason}`;
 	}
 }
 

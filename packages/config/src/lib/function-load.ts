@@ -47,8 +47,9 @@ export async function checkFunctionLoad(
 		return { kind: "loaded" };
 	}
 	if (
-		answer?.code === "function_load_failed" ||
-		answer?.code === "function_unavailable"
+		status === 502 &&
+		(answer?.code === "function_load_failed" ||
+			answer?.code === "function_unavailable")
 	) {
 		return { kind: "failed", error: answer.message ?? answer.code };
 	}

@@ -1441,7 +1441,9 @@ describe("config commands", () => {
 						config: writeHelloConfig(),
 					}),
 				),
-			).rejects.toThrow(/"hello" deployment 1 failed: KEY is not set\./);
+			).rejects.toThrow(
+				/"hello" deployment 1 failed: .*KEY is not set\./,
+			);
 
 			expect(JSON.parse(read())).toMatchObject({
 				applied: [{ identifier: "function:hello" }],

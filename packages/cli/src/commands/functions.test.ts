@@ -504,7 +504,7 @@ describe("functions", () => {
 					NEON_ESBUILD_PATH: esbuildBin,
 				},
 				stderr: expect.stringMatching(
-					/WARNING: Function deployment blocked\/1 completed, but whether it loads is unknown: \S+ answered HTTP 403\. Call it to find out\. Check status with: neon function get blocked/,
+					/WARNING: Function deployment blocked\/1 was built, but whether it loads is unknown: \S+ answered HTTP 403\. Call it to find out\. Check status with: neon function get blocked/,
 				),
 			},
 		);

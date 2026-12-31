@@ -564,6 +564,13 @@ const POSTGRES_DIAGNOSTICS =
 const redactPostgresDiagnostics = (text: string): string =>
 	text.replace(POSTGRES_DIAGNOSTICS, "$1 said: <redacted>.");
 
+/** What a Function threw while it loaded is text from the user's code and can quote a secret. */
+const redactLoadErrors = (text: string): string =>
+	text.replace(
+		/(deployed bundle failed to load: ).*?(?=\n {2}• |\nFix it and deploy again|$)/gs,
+		"$1<redacted>",
+	);
+
 const redactFunctionNames = (text: string): string =>
 	text.replace(
 		/".*?" (is not a valid function slug: [^\n]*?)(?: Try "[a-z0-9]+"\.)?(?=\n|$)/gs,
@@ -572,7 +579,7 @@ const redactFunctionNames = (text: string): string =>
 
 /**
  * Error text as telemetry may send it: no credential token ids, no profile names, no rejected
- * function names, no Postgres diagnostics. Stored names go first, because a typed name such as `with` would otherwise break
+ * function names, no Postgres diagnostics, no errors from the user's code. Stored names go first, because a typed name such as `with` would otherwise break
  * the text they match on.
  */
 export const redactErrorText = (text: string): string => {
@@ -583,7 +590,9 @@ export const redactErrorText = (text: string): string => {
 	return redactProfileNames(
 		redactStoredProfileNames(
 			redactCredentialTokenIds(
-				redactFunctionNames(redactPostgresDiagnostics(text)),
+				redactFunctionNames(
+					redactLoadErrors(redactPostgresDiagnostics(text)),
+				),
 			),
 		),
 		typed,
