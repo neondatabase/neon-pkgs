@@ -3063,6 +3063,7 @@ describe("createBranchFromPolicyOnCheckout", () => {
 
 		beforeEach(() => {
 			vi.stubEnv("NEON_CLI_TEST_FIRST", "one");
+			vi.stubEnv("NEON_CLI_TEST_SECOND", undefined);
 			vi.stubEnv("NEON_REALTIME_URL", undefined);
 			vi.stubEnv("NEON_REALTIME_SECRET", undefined);
 		});
@@ -3072,13 +3073,15 @@ describe("createBranchFromPolicyOnCheckout", () => {
 		});
 
 		it.each([
-			["all of its own are set", "two", ". To deploy them, run"],
+			["all of its own are set", "one", "two", ". To deploy them, run"],
 			[
-				"one of its own is missing",
+				"none of its own is set",
 				undefined,
-				", and these variables are unset: NEON_CLI_TEST_SECOND. To deploy them, set the variables and run",
+				undefined,
+				", and these variables are unset: NEON_CLI_TEST_FIRST, NEON_CLI_TEST_SECOND. To deploy them, set the variables and run",
 			],
-		])("creates the branch without its Functions when %s", async (_, second, rest) => {
+		])("creates the branch without its Functions when %s", async (_, first, second, rest) => {
+			vi.stubEnv("NEON_CLI_TEST_FIRST", first);
 			vi.stubEnv("NEON_CLI_TEST_SECOND", second);
 			policy("preview: { realtime: true }");
 			const api = new CreateBranchNeonApi();
@@ -3092,6 +3095,15 @@ describe("createBranchFromPolicyOnCheckout", () => {
 			expect(format(...(warning.mock.calls[0] ?? []))).toContain(
 				`because the branch had to exist first to provide NEON_REALTIME_URL, NEON_REALTIME_SECRET${rest} `,
 			);
+		});
+
+		it("creates nothing when one of its own is missing, and names only that one", async () => {
+			policy("preview: { realtime: true }");
+			const api = new CreateBranchNeonApi();
+			const failure = await create(api).catch(String);
+			expect(failure).toContain('"NEON_CLI_TEST_SECOND" for function');
+			expect(failure).not.toContain("NEON_REALTIME");
+			expect(api.createBranchCalls).toEqual([]);
 		});
 
 		it("creates nothing when neon.ts doesn't turn on their service", async () => {

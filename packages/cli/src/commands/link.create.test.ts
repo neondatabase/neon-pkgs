@@ -180,7 +180,7 @@ describe("link --create", { timeout: 30_000 }, () => {
 		expect(readFileSync(ctx, "utf8")).toBe(other);
 	});
 
-	test("restores the file when the project was picked from the list", async ({
+	test("pins nothing in a project that was picked from the list", async ({
 		runMockServer,
 		tmpContext,
 	}) => {

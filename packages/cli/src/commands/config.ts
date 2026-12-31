@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
+	assertFunctionEnv,
 	type BranchTarget,
 	createNeonApiFromOptions,
 	type DeployEvent,
@@ -2474,18 +2475,14 @@ const logPolicyResult = (
 
 /**
  * The unset variables because of which the new branch `branchName` gets no Functions. Those that
- * the branch provides can't be set before it exists. Without them, there are none once a deploy
- * was prepared, with `--env` or with a variable in the environment: then a missing one is an
- * error, so that one forgotten secret in CI doesn't skip the deploy.
+ * the branch provides can't be set before it exists. A missing one of your own is an error once a
+ * deploy was prepared, with `--env` or with a variable in the environment, so that one forgotten
+ * secret in CI doesn't skip the deploy.
  */
 const unpreparedVariables = (
 	config: Config,
 	{ branchName, env: envFile }: { branchName: string; env?: string },
 ): { fromBranch: string[]; own: string[] } => {
-	const provided = envServiceKeys([
-		"postgres",
-		...declaredNeonServices(config),
-	]);
 	// Under another name, a short value such as a fallback of "1" would match by accident.
 	const isFromOutside = (key: string, value: string) =>
 		value === process.env[key] ||
@@ -2494,7 +2491,6 @@ const unpreparedVariables = (
 		envFile !== undefined ||
 		Object.values(authoredFunctions(config)).some(({ env }) =>
 			Object.entries(env ?? {}).some(([key, entry]) => {
-				if (provided.has(key)) return false;
 				const value =
 					typeof entry === "string"
 						? entry
@@ -2502,16 +2498,40 @@ const unpreparedVariables = (
 				return value ? isFromOutside(key, value) : false;
 			}),
 		);
+	const provided = envServiceKeys([
+		"postgres",
+		...declaredNeonServices(config),
+	]);
 	const target = { name: branchName, exists: false };
+	if (prepared) assertFunctionEnv(withoutVariables(config, provided), target);
 	const missing = [
 		...new Set(missingFunctionEnv(config, target).map(({ key }) => key)),
 	];
-	const fromBranch = missing.filter((key) => provided.has(key));
-	const own = missing.filter((key) => !provided.has(key));
-	return prepared && fromBranch.length === 0
-		? { fromBranch, own: [] }
-		: { fromBranch, own };
+	return {
+		fromBranch: missing.filter((key) => provided.has(key)),
+		own: missing.filter((key) => !provided.has(key)),
+	};
 };
+
+/** The Functions of `config`, which don't declare the variables in `names`. */
+const withoutVariables = (
+	config: Config,
+	names: ReadonlySet<string>,
+): Pick<Config, "functions"> => ({
+	functions: Object.fromEntries(
+		Object.entries(authoredFunctions(config)).map(([slug, fn]) => [
+			slug,
+			{
+				...fn,
+				env: Object.fromEntries(
+					Object.entries(fn.env ?? {}).filter(
+						([key]) => !names.has(key),
+					),
+				),
+			},
+		]),
+	),
+});
 
 const authoredFunctions = (config: Config) =>
 	config.functions ?? config.preview?.functions ?? {};

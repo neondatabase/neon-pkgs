@@ -627,14 +627,14 @@ const resolveProjectId = async (props: CheckoutProps): Promise<string> => {
 		);
 	}
 
-	await linkContextFile({
+	const result = await linkContextFile({
 		...props,
 		yes: false,
 		clear: false,
 		checks: true,
 	});
 
-	const linked = readContextFile(props.contextFile);
+	const linked = result?.unpinned ?? readContextFile(props.contextFile);
 	if (!linked.projectId) {
 		throw new Error(
 			`Linking did not produce a project id. Re-run \`${getCliName()} checkout\` once the directory is linked.`,
