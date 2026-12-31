@@ -957,7 +957,7 @@ With `--output json`, stdout then has `applied`, `error` and `deployments`: each
 
 When the command can't reach the Function, for example from a network that only allows the Neon API, it exits 0 after about 45 seconds and warns that the result is unknown; with JSON, the text is in `warnings`. `--no-wait` returns once each deployment is accepted and skips the check; a new function's URL answers 404 until its build finishes.
 
-`deploy.after` and the env pull run only after every Function has loaded. If a Function reads tables while it loads that a migration in `deploy.after` creates, run the migration in `deploy.before`, or deploy once with `--no-wait`.
+`neon deploy` skips `deploy.after` and the env pull when a Function fails. If a Function reads tables while it loads that a migration in `deploy.after` creates, run the migration in `deploy.before`, or deploy once with `--no-wait`.
 
 Function deploys declared under `functions` are bundled with esbuild by default. A directory `source` is discovered as `index.ts`, then `index.js`, then `index.mjs`. Set `bundler: "none"` to ship a prebuilt directory as-is. `neon function deploy --no-bundle` is the same switch without a `neon.ts`.
 

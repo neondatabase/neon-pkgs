@@ -99,7 +99,11 @@ export async function waitForFunctionLoad({
 /** How Neon starts the reason of a deployment that was built but doesn't load. */
 const LOAD_ERROR = "deployed bundle failed to load: ";
 
-/** Whether `error`, the reason of a failed deployment, is about loading and not the build. */
+/**
+ * Whether `error`, the reason of a failed deployment, is about loading and not the build.
+ *
+ * @internal Shared with the Neon CLI.
+ */
 export const isLoadError = (error: string | undefined): boolean =>
 	error?.startsWith(LOAD_ERROR) === true;
 
