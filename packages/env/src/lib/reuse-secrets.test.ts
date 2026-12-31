@@ -515,7 +515,7 @@ describe("fetchEnvReusingSecrets", () => {
 		expect(callsTo(api, "createCredential")).toBe(1);
 	});
 
-	test("reads a credential created for the parent branch, which the branch lists too", async () => {
+	test("reads a listed credential that was created under another branch's name, as an inherited one is", async () => {
 		const { api, projectId } = mintFallbackFake();
 		const inherited = await api.createCredential(projectId, "br-main", {
 			name: "neon-env parent",
@@ -568,6 +568,26 @@ describe("fetchEnvReusingSecrets", () => {
 			first.vars.AWS_ACCESS_KEY_ID,
 		);
 		expect(callsTo(api, "createCredential")).toBe(1);
+	});
+
+	test("uses the credential of the saved gateway token for storage instead of creating one", async () => {
+		const { api, projectId } = mintFallbackFake();
+		const own = await api.createCredential(projectId, "br-main", {
+			name: "app",
+			scopes: ["storage:read", "storage:write", "ai_gateway:invoke"],
+			principalType: "user",
+		});
+
+		const { vars, credential } = await fetchEnvReusingSecrets(bothPolicy, {
+			api,
+			projectId,
+			branch: "main",
+			env: { NEON_AI_GATEWAY_TOKEN: own.apiToken },
+		});
+
+		expect(vars.AWS_ACCESS_KEY_ID).toBe(own.tokenId);
+		expect(vars.NEON_AI_GATEWAY_TOKEN).toBe(own.apiToken);
+		expect(credential.created).toEqual([]);
 	});
 
 	test("tries the credentials of earlier calls newest first until one can be read", async () => {

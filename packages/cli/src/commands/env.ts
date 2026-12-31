@@ -648,11 +648,9 @@ export const listedEnvFiles = async (
 
 /**
  * The target files' current contents, layered so the first listed file wins. It sits on
- * top of `process.env` as the resolver's env source, which lets `fetchEnv` reuse secrets
- * already on disk (Neon Auth keys and the platform default, or minted fallback, credential
- * secrets) instead of revealing or minting on every pull. The storage key pair comes from
- * one file: reuse checks only the key id, so a key id from one file and a secret from
- * another would be written out as a working credential. A pair addressing `branchId`'s
+ * top of `process.env` as the resolver's env source, which keeps the credentials on disk. The
+ * storage key pair comes from one file: Neon can fail to show a key's secret, and then the
+ * secret of another file would be written out next to it. A pair addressing `branchId`'s
  * storage wins, so a file holding another branch's pair does not hide it from reuse.
  */
 const layerTargetEnvs = (

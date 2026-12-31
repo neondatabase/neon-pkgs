@@ -1428,6 +1428,8 @@ async function resolveBranchCredentialSecrets(args: {
 		held: {
 			isFrom: (meta: NeonCredentialMeta) => boolean;
 			secret: string;
+			/** The credential held for the other service can cover this one too. */
+			isFromOther: (meta: NeonCredentialMeta) => boolean;
 		},
 		secretOf: (revealed: NeonCredentialReveal) => string,
 	): Promise<{ tokenId: string; secret: string } | null> => {
@@ -1449,6 +1451,7 @@ async function resolveBranchCredentialSecrets(args: {
 				.sort(
 					(a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
 				),
+			usable.find(held.isFromOther),
 		]) {
 			if (meta === undefined) continue;
 			const { tokenId } = meta;
@@ -1463,6 +1466,11 @@ async function resolveBranchCredentialSecrets(args: {
 		return null;
 	};
 
+	const heldTokenId = gatewayTokenIdShort(saved?.apiToken ?? "");
+	const isGatewayToken = (meta: NeonCredentialMeta): boolean =>
+		meta.tokenIdShort === heldTokenId;
+	const isStorageKey = (meta: NeonCredentialMeta): boolean =>
+		meta.tokenId === saved?.accessKeyId;
 	const needsStorage = args.scopes.includes("storage:read");
 	const needsGateway = args.scopes.includes("ai_gateway:invoke");
 	// The two are independent, so they run together; storage is awaited first so its error is
@@ -1473,22 +1481,23 @@ async function resolveBranchCredentialSecrets(args: {
 					["storage:read", "storage:write"],
 					DEFAULT_OBJECT_STORAGE_CREDENTIAL_NAME,
 					{
-						isFrom: (meta) => meta.tokenId === saved?.accessKeyId,
+						isFrom: isStorageKey,
 						secret: saved?.secretAccessKey ?? "",
+						isFromOther: isGatewayToken,
 					},
 					(revealed) => revealed.s3SecretAccessKey,
 				)
 			: null,
 	);
-	const heldTokenId = gatewayTokenIdShort(saved?.apiToken ?? "");
 	const gatewayRead = started(async () =>
 		needsGateway
 			? await find(
 					["ai_gateway:invoke"],
 					DEFAULT_AI_GATEWAY_CREDENTIAL_NAME,
 					{
-						isFrom: (meta) => meta.tokenIdShort === heldTokenId,
+						isFrom: isGatewayToken,
 						secret: saved?.apiToken ?? "",
+						isFromOther: isStorageKey,
 					},
 					(revealed) => revealed.apiToken,
 				)
