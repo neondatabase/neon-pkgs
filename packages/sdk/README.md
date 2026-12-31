@@ -47,7 +47,7 @@ const { project, connectionString } = data;
 | `throwOnError` | `boolean` | `false` | When `true`, methods return the resource directly and **throw** on error. When `false`, they return `{ data, error }`. **Narrows return types** at the type level. |
 | `waitForReadiness` | `boolean` | unset | Omit to use [per-method defaults](#readiness--workflows). Set `false` to disable polling or `true` to poll on every mutation that returns operations and on the `neon.realtime` mutations. |
 | `wait` | `{ pollIntervalMs?: number; timeoutMs?: number }` | `1000` / `300000` | Tuning for the readiness poller. |
-| `retries` | `number` | `2` | Automatic retries with backoff on always-safe statuses (`423`, `429`, `503`), and on a `GET` whose connection dropped before a response (`ECONNRESET`, `EPIPE`, `UND_ERR_SOCKET`). Mutations are never resent after a dropped connection. A `401` to an OAuth token is retried once, after a second, because the API can reject a valid token for a moment; a `401` to an API key (`napi_…`) is not retried. Covers each list page and each readiness poll; a poll's retries count against `wait.timeoutMs`. Must be a non-negative integer (`0` disables retries). `NaN`, `Infinity`, a fraction, or a negative throws a `client`-kind error at construction. |
+| `retries` | `number` | `2` | Automatic retries with backoff on always-safe statuses (`423`, `429`, `503`), and on a `GET` that answered `500` or `502` or whose connection dropped before a response (`ECONNRESET`, `EPIPE`, `UND_ERR_SOCKET`). Mutations are never resent after a `500`, a `502`, or a dropped connection. A `401` to an OAuth token is retried once, after a second, because the API can reject a valid token for a moment; a `401` to an API key (`napi_…`) is not retried. Covers each list page and each readiness poll; a poll's retries count against `wait.timeoutMs`. Must be a non-negative integer (`0` disables retries). `NaN`, `Infinity`, a fraction, or a negative throws a `client`-kind error at construction. |
 | `requestTimeoutMs` | `number` | — (unbounded) | Deadline for a request **and** its retries. Aborts the request and resolves with a `NeonTimeoutError`. Pass `Infinity` per call to opt out of a client-wide value. Separate from `wait.timeoutMs`. |
 | `orgId` | `string` | — | Default organization for project create/list/count and as the transfer source org. Client-wide — not a `CallOptions` key. Override via method input (`org_id` on list/create/count, `fromOrgId` on transfer). |
 | `baseUrl` | `string` | `https://console.neon.tech/api/v2` | Override the API base URL. |
@@ -275,7 +275,7 @@ and the bound. If the delay would reach the request deadline, you get the `423` 
 The SDK never shortens a `Retry-After`, because retrying earlier
 than the server asked is worse than not retrying. If honouring it would take longer than
 10s or than the remaining deadline, the SDK stops retrying and hands you the real
-`423`/`429`/`503` instead of waiting or reporting a timeout that hides the status.
+error status instead of waiting or reporting a timeout that hides it.
 
 ## Pagination
 
