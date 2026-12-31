@@ -33,10 +33,10 @@ const get = async (port: number) => {
 	return res.text();
 };
 
-/** Two ports the system picked, so that no other `neon dev` on the machine has them. */
+/** Three ports the system picked, so that no other `neon dev` on the machine has them. */
 const freePorts = async () => {
 	const servers = await Promise.all(
-		[0, 0].map(async (port) => {
+		[0, 0, 0].map(async (port) => {
 			const server = createServer().listen(port);
 			await once(server, "listening");
 			return server;
@@ -176,11 +176,7 @@ describe.runIf(process.platform !== "win32")(
 				expect(await get(latest(name).port)).toBe(reply),
 			);
 		const expectNoProcesses = async () => {
-			await waitFor(() =>
-				expect(processes().filter(({ pid }) => isAlive(pid))).toEqual(
-					[],
-				),
-			);
+			expect(processes().filter(({ pid }) => isAlive(pid))).toEqual([]);
 			for (const port of ports) {
 				const server = createServer().listen(port);
 				await once(server, "listening");
@@ -234,10 +230,10 @@ describe.runIf(process.platform !== "win32")(
 			run.dev.kill("SIGUSR2");
 
 			expect(await run.closed).not.toEqual([0, null]);
-			await expectNoProcesses();
+			await waitFor(expectNoProcesses);
 		});
 
-		test("a Function that can't be spawned stops the others", async () => {
+		test("a Function that can't be spawned leaves the others running", async () => {
 			writeSlowlyBuiltFunction("one");
 			write(
 				"neon.ts",
@@ -251,11 +247,18 @@ describe.runIf(process.platform !== "win32")(
 			write("first.ts", source("first"));
 			const run = startDev();
 			await waitForReply("first");
+			await waitForFile("building-one");
+			write("src/version", "two");
+			await waitForFile("building-two");
 
-			write("built-one");
+			write("built-two");
 
-			expect(await run.closed).toEqual([1, null]);
-			expect(run.output).toContain("E2BIG");
+			await waitFor(() => expect(run.output).toContain(BANNER));
+			expect(run.output).toContain("could not start: spawn E2BIG");
+			expect(run.output).toMatch(/app +not running/);
+			expect(await get(latest("first").port)).toBe("first");
+			run.dev.kill("SIGTERM");
+			await waitFor(() => expect(run.output).toContain(STOPPED));
 			await expectNoProcesses();
 		});
 
@@ -263,8 +266,7 @@ describe.runIf(process.platform !== "win32")(
 			const spawnWorker = (onSigterm: string) =>
 				`process.getBuiltinModule("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(
 					`process.on("SIGTERM", () => { ${onSigterm} });
-				setInterval(() => {}, 1000);
-				${record("worker")}`,
+				require("node:http").createServer().listen(${ports[2]}, () => { ${record("worker")} });`,
 				)}]);`;
 
 			test("gets time to finish on SIGTERM", async () => {

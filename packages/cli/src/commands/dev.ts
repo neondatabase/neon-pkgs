@@ -780,26 +780,34 @@ const runSupervisor = async (
 		await stopChild(r);
 		if (superseded()) return false;
 
+		const failed = (what: string, err: unknown): false => {
+			r.status = "error";
+			logUnit(
+				r.unit,
+				chalk.red(`${what}: `) +
+					(err instanceof Error ? err.message : String(err)),
+			);
+			return false;
+		};
+
 		let bundlePath: string;
 		try {
 			const files = await buildBundle(r.unit);
 			if (superseded()) return false;
 			bundlePath = writeBundleFiles(r.unit.bundleDir, files);
 		} catch (err) {
-			if (superseded()) return false;
-			r.status = "error";
-			logUnit(
-				r.unit,
-				chalk.red("bundle failed: ") +
-					(err instanceof Error ? err.message : String(err)),
-			);
-			return false;
+			return superseded() ? false : failed("bundle failed", err);
 		}
 
 		if (r.watcher) await r.watcher.sync();
 		if (superseded()) return false;
 
-		const next = spawnChild(r.unit, runtimePath, bundlePath);
+		let next: ChildProcess;
+		try {
+			next = spawnChild(r.unit, runtimePath, bundlePath);
+		} catch (err) {
+			return failed("could not start", err);
+		}
 		r.child = next;
 
 		const ready = waitForReady(next);
@@ -863,9 +871,9 @@ const runSupervisor = async (
 		if (signal.aborted) return watcher.close();
 		r.watcher = watcher;
 		// An edit can replace this build before it is ready, so wait for whichever one counts.
-		await new Promise<void>((resolveSettled, reject) => {
+		await new Promise<void>((resolveSettled) => {
 			r.onSettled = resolveSettled;
-			build(r).catch(reject);
+			void build(r);
 		});
 	};
 
@@ -1447,16 +1455,23 @@ const startDirectoryWatcher = async (
  * whole process group.
  */
 const killTree = async (child: ChildProcess): Promise<void> => {
-	const deadline = Date.now() + 2000;
 	signalTree(child, "SIGTERM");
+	if (await isGoneWithin(child, 2000)) return;
+	signalTree(child, "SIGKILL");
+	// A killed process holds its port until the system has ended it.
+	await isGoneWithin(child, 1000);
+};
+
+const isGoneWithin = async (
+	child: ChildProcess,
+	ms: number,
+): Promise<boolean> => {
+	const deadline = Date.now() + ms;
 	while (isTreeAlive(child)) {
-		if (Date.now() >= deadline) {
-			signalTree(child, "SIGKILL");
-			break;
-		}
+		if (Date.now() >= deadline) return false;
 		await delay(20);
 	}
-	if (!hasExited(child)) await once(child, "exit");
+	return true;
 };
 
 const hasExited = (child: ChildProcess): boolean =>
