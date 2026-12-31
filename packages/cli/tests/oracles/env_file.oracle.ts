@@ -26,8 +26,10 @@ The user lines are every line outside an assignment of a pulled or managed key.
 The laws:
 
 - Round trip: for every env var name and every JavaScript string without lone surrogates,
-  `readEnvFile` returns the value `mergeEnvFile` wrote. `readEnvFile`'s JSDoc says it reads "the
-  quoting mergeEnvFile writes". A caller sees a broken value or a missing key when it fails.
+  `readEnvFile` returns the value `mergeEnvFile` wrote, and the file holds no raw carriage return,
+  which dotenv would read as a line break. `readEnvFile`'s JSDoc says it reads "the quoting
+  mergeEnvFile writes"; `formatLine` writes line breaks as `\n` / `\r` "so every value stays on
+  one line". A caller sees a broken value or a missing key when it fails.
 - Pulled values win: for every file, pull and set of managed keys, each assignment of a pulled
   key is replaced in place by one line carrying the pulled value, pulled keys the file does not
   assign are appended in the order given, and no assignment remains for a managed key that was
@@ -38,8 +40,15 @@ The laws:
   are never touched"; `mergeEnvFile` preserves "comments, blank lines, unrelated keys" and "the
   file's existing order".
 - Either line ending: for every file, `readEnvFile` returns exactly the keys the file assigns,
-  each key assigned once with its value, and the same map whether lines end in LF or CRLF. Its
-  JSDoc: "Comments, blank lines, and non-assignment lines are ignored"; `neon dev` runs on Windows.
+  each key assigned once with its value, and the same map whether lines end in LF or CRLF. A `#`
+  comment after a value is not part of it: after the closing quote of a quoted value, and after
+  whitespace in any other value, so `KEY="v" # note` reads `v` and `PORT=587 # TLS` reads `587`,
+  while `p#ss` stays `p#ss`. A value the line wraps in matching quotes reads whole when a quote
+  inside it closes early: `TEXT='It's #1'` reads `It's #1`. Its JSDoc: "Comments, blank lines, and non-assignment lines are
+  ignored"; `neon dev` runs on Windows. A path with no file throws `Env file not found: <path>`,
+  so a mistyped `--env` fails loudly. Decision by Andre Landgraf (GitHub andrelandgraf),
+  2026-12-18: `neon deploy --env` reads a trailing comment the way dotenv and `node --env-file`
+  do (#1441), and a `#` that no whitespace precedes stays in a bare value.
 - Same pull twice: for every file and pull, merging the same pull twice gives the same file as
   merging it once. "The values a pull writes have to survive the next pull" (`env.test.ts`).
 - Reported keys: for every file and pull, `written` holds exactly the pulled keys and `removed`
@@ -56,14 +65,16 @@ escapes, single quotes taken literally, bare values trimmed.
 
 Limits: values with lone surrogates cannot be written to a UTF-8 file, so no history holds one.
 Names outside `[A-Za-z_][A-Za-z0-9_]*` are not generated. What `dotenv` and `@next/env` read from
-the written file is not checked: they do not unescape `\"` or `\\`, and they strip inline
-comments, and how a comment after a closing quote reads is not checked. No value ends in a
+the written file is not checked: they do not unescape `\"` or `\\`, and they end a bare value at
+any `#`, where `readEnvFile` keeps a `#` that no whitespace precedes. No value ends in a
 backslash: dotenv, and `readEnvFile` with it, takes a quote behind a backslash as escaped, so a
 later line whose quote a comment follows, such as a value starting with `#`, would close it (open). Unclosed
 quotes are double quotes. After one, only lines that cannot close it are generated, and no pulled
 value starts with `#`: the line written for it would close that quote, so the next identical
 pull appends it again (open). Which value wins when a file assigns a key twice is not checked. Whether `removed`
 names a key once or once per assignment is not checked: reported keys are compared as sets.
+A single-quoted value that holds its own quote has no comment after the line or after an inner
+quote.
 */
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -144,10 +155,17 @@ const noTrailingBackslash = (value: fc.Arbitrary<string>) =>
 const anyValue = noTrailingBackslash(
 	fc.oneof(lineSafeValue, fc.string({ unit: "binary", maxLength: 48 })),
 );
+const BARE_CHARS = "abcdefghijklmnopqrstuvwxyzABCXYZ0123456789:/@._?=&%+-";
 const bareValue = fc.string({
-	unit: fc.constantFrom(
-		...chars("abcdefghijklmnopqrstuvwxyzABCXYZ0123456789:/@._?=&%+-"),
-	),
+	unit: fc.constantFrom(...chars(BARE_CHARS)),
+	maxLength: 24,
+});
+/**
+ * A bare value a user writes, which can hold `#` (`p#ss`, `#fff`). After an unclosed quote only
+ * {@link bareValue} follows, since the line written for a value starting with `#` closes it.
+ */
+const userBareValue = fc.string({
+	unit: fc.constantFrom(...chars(`${BARE_CHARS}#`)),
 	maxLength: 24,
 });
 /**
@@ -200,8 +218,8 @@ type AssignLine = {
 	indent: "" | "  " | "\t";
 	exported: "" | "export " | "export\t";
 	separator: "=" | " = " | "\t=\t" | "= ";
-	/** A `# comment` follows only a multi-line value's closing quote. */
-	trailing: "" | "  " | " # note";
+	/** What follows the value on its line: nothing, whitespace, or a `# comment`. */
+	trailing: "" | "  " | " # note" | "\t# note" | " # note\u2028more";
 };
 type UserLine =
 	| { kind: "comment"; text: string }
@@ -231,6 +249,9 @@ const assignLine = (
 	trailing: fc.Arbitrary<AssignLine["trailing"]> = fc.constantFrom(
 		"" as const,
 		"  " as const,
+		" # note" as const,
+		"\t# note" as const,
+		" # note\u2028more" as const,
 	),
 ) =>
 	fc.record({
@@ -252,10 +273,16 @@ const assignLine = (
 		),
 		trailing,
 	});
-const closingTrailing = fc.constantFrom(
-	"" as const,
-	"  " as const,
-	" # note" as const,
+/**
+ * A single-quoted value holding its own quote (`'It's #1'`), which closes it before the line ends.
+ * No comment follows the line or an inner quote: the comment would end the value there.
+ */
+const innerQuoteLine = assignLine(
+	"single",
+	fc
+		.string({ unit: fc.constantFrom(...chars("It's #1ab")), maxLength: 12 })
+		.filter((value) => value.includes("'") && !/'\s*#/.test(value)),
+	fc.constantFrom("" as const, "  " as const),
 );
 const userLine: fc.Arbitrary<UserLine> = fc.oneof(
 	fc.record({
@@ -271,7 +298,7 @@ const userLine: fc.Arbitrary<UserLine> = fc.oneof(
 		kind: fc.constant("blank" as const),
 		text: fc.constantFrom("" as const, "  " as const, "\t" as const),
 	}),
-	assignLine("none", bareValue),
+	assignLine("none", userBareValue),
 	assignLine("double", anyValue),
 	assignLine(
 		"single",
@@ -282,9 +309,10 @@ const userLine: fc.Arbitrary<UserLine> = fc.oneof(
 			}),
 		),
 	),
-	assignLine("multiline", multilineValue, closingTrailing),
-	assignLine("multiline-single", multilineValue, closingTrailing),
-	assignLine("multiline-backtick", multilineValue, closingTrailing),
+	assignLine("multiline", multilineValue),
+	assignLine("multiline-single", multilineValue),
+	assignLine("multiline-backtick", multilineValue),
+	innerQuoteLine,
 );
 const envFileOf = (
 	tail: fc.Arbitrary<AssignLine | null>,
@@ -535,8 +563,16 @@ const sortedEntries = (map: Record<string, string>): [string, string][] =>
 /**
  * The value `readEnvFile` owes for an assignment: the quotes it opens and closes are stripped,
  * double-quote escapes are decoded, and single-quoted and backtick values are taken literally.
+ * A comment after the closing quote is not part of the value. No generated bare value holds
+ * whitespace or a quote, and every `trailing` comment starts after whitespace, so a bare value is
+ * its own text unless it opens with `#` after whitespace, which makes all of it a comment. A
+ * value whose quote never closes keeps that quote.
  */
 const readValue = (line: AssignLine): string => {
+	if (line.quote === "none")
+		return line.value.startsWith("#") && !line.separator.endsWith("=")
+			? ""
+			: line.value;
 	if (line.quote === "unclosed") return `"${line.value}`;
 	if (line.quote === "multiline-single")
 		return line.value.split("~").join("\\'");
@@ -622,6 +658,12 @@ const hasAssign = (file: EnvFile, key: string) =>
 const assignCount = (file: EnvFile, key: string) =>
 	allLines(file).filter((line) => line.kind === "assign" && line.key === key)
 		.length;
+const singlyAssigned = (file: EnvFile): AssignLine[] =>
+	allLines(file).flatMap((line) =>
+		line.kind === "assign" && assignCount(file, line.key) === 1
+			? [line]
+			: [],
+	);
 const pulledKeys = (plan: MergeHistory) =>
 	plan.pull.updates.map(([key]) => key);
 
@@ -632,12 +674,13 @@ oracleProperty({
 	id: "env-file-round-trip",
 	law: {
 		statement:
-			"For every env var name and every string without lone surrogates, readEnvFile returns the value mergeEnvFile wrote.",
+			"For every env var name and every string without lone surrogates, readEnvFile returns the value mergeEnvFile wrote, and the file holds no carriage return.",
 		authority:
 			"readEnvFile JSDoc in src/env_file.ts (it reads 'the quoting mergeEnvFile writes'); formatLine JSDoc (every value stays on one line).",
 		limits: "Writes into a new file only; files with existing lines are the other laws' domain. Lone surrogates cannot be written as UTF-8. Names follow [A-Za-z_][A-Za-z0-9_]*.",
 	},
 	owns: ["src/env_file.ts#mergeEnvFile", "src/env_file.ts#readEnvFile"],
+	work: { ratio: 1.11 },
 	histories: {
 		arbitrary: fc.record({ updates: updatesOf(anyName, anyValue) }),
 		runs: 100,
@@ -676,7 +719,7 @@ oracleProperty({
 					updates: [
 						[
 							"APP_SECRET",
-							"-----BEGIN KEY-----\nabc\n-----END KEY-----",
+							"-----BEGIN KEY-----\r\nabc\n-----END KEY-----",
 						],
 						...room(
 							generated.updates.filter(
@@ -760,6 +803,11 @@ oracleProperty({
 		inTempDir(observe, (dir) => {
 			const path = join(dir, ".env.local");
 			mergeEnvFile(path, Object.fromEntries(plan.updates));
+			// dotenv reads a lone `\r` as a line break, so a raw one splits the value for it.
+			observe(
+				"carriage return",
+				readFileSync(path, "utf8").includes("\r"),
+			);
 			const read = readEnvFile(path);
 			observe(
 				"read",
@@ -775,6 +823,13 @@ oracleProperty({
 		}),
 	check: (_plan, observations, expected) =>
 		errorVerdict(observations, ROUND_TRIP) ??
+		differs(
+			"carriage return",
+			ROUND_TRIP,
+			valueAt(observations, "carriage return"),
+			false,
+			"mergeEnvFile wrote a raw carriage return instead of `\\r`",
+		) ??
 		differs(
 			"read",
 			ROUND_TRIP,
@@ -819,6 +874,7 @@ oracleProperty({
 		limits: "Pulled lines are compared by decoded key and value, so the quoting is free.",
 	},
 	owns: ["src/env_file.ts#mergeEnvFile"],
+	work: { ratio: 1.02 },
 	histories: {
 		arbitrary: mergeHistory,
 		runs: 100,
@@ -1432,10 +1488,10 @@ oracleProperty({
 	id: "env-file-either-line-ending",
 	law: {
 		statement:
-			"For every file, readEnvFile returns exactly the keys the file assigns, each key assigned once with its value, and the same map whether the lines end in LF or CRLF.",
+			"For every file, readEnvFile returns exactly the keys the file assigns, each key assigned once with its value without a `#` comment that follows it, and the same map whether the lines end in LF or CRLF.",
 		authority:
-			"readEnvFile JSDoc in src/env_file.ts ('Comments, blank lines, and non-assignment lines are ignored'); neon dev supports Windows (src/commands/dev.ts).",
-		limits: "Which value wins for a key assigned twice, and how a comment after a closing quote reads, are not checked.",
+			"readEnvFile JSDoc in src/env_file.ts ('Comments, blank lines, and non-assignment lines are ignored'); neon dev supports Windows (src/commands/dev.ts). Decision by Andre Landgraf (GitHub andrelandgraf), 2026-12-18: a `#` comment after a value is not part of it, as dotenv and `node --env-file` read it (#1441); a `#` that no whitespace precedes stays in a bare value.",
+		limits: "Which value wins for a key assigned twice is not checked. A missing file is the one unreadable path tried; a directory or a file without read permission is not.",
 	},
 	owns: ["src/env_file.ts#readEnvFile"],
 	histories: {
@@ -1448,8 +1504,79 @@ oracleProperty({
 			"commented-out assignment",
 			"multi-line value",
 			"unclosed quote",
+			"comment after a value",
+			"# inside a bare value",
+			"quote inside a quoted value",
 		],
 		constructed: [
+			{
+				// The file from #1441: each value is followed by a comment.
+				name: "comment after a value",
+				enters: [
+					"comment after a value",
+					"# inside a bare value",
+					"assignment",
+				],
+				build: (generated): ReadHistory => ({
+					file: {
+						...generated.file,
+						tail: null,
+						afterTail: [],
+						lines: [
+							...room(
+								generated.file.lines.filter(
+									(l) =>
+										l.kind !== "assign" ||
+										![
+											"APP_SECRET",
+											"PGHOST",
+											"FOO",
+										].includes(l.key),
+								),
+								MAX_LINES,
+								3,
+							),
+							{
+								...assign(
+									"APP_SECRET",
+									"sk_test_abc123",
+									"double",
+								),
+								trailing: " # note",
+							},
+							{
+								...assign("PGHOST", "587"),
+								trailing: "\t# note",
+							},
+							{ ...assign("FOO", "p#ss"), trailing: " # note" },
+						],
+					},
+				}),
+			},
+			{
+				// A quote inside a single-quoted value closes it before the line ends.
+				name: "quote inside a quoted value",
+				enters: ["quote inside a quoted value", "assignment"],
+				build: (generated): ReadHistory => ({
+					file: {
+						...generated.file,
+						tail: null,
+						afterTail: [],
+						lines: [
+							...room(
+								generated.file.lines.filter(
+									(l) =>
+										l.kind !== "assign" ||
+										l.key !== "NEON_AUTH_BASE_URL",
+								),
+								MAX_LINES,
+								1,
+							),
+							assign("NEON_AUTH_BASE_URL", "It's #1", "single"),
+						],
+					},
+				}),
+			},
 			{
 				name: "no assignment",
 				enters: ["no assignment"],
@@ -1575,6 +1702,19 @@ oracleProperty({
 			? ["multi-line value"]
 			: []),
 		...(plan.file.tail ? ["unclosed quote"] : []),
+		...(singlyAssigned(plan.file).some((l) => l.trailing.includes("#"))
+			? ["comment after a value"]
+			: []),
+		...(singlyAssigned(plan.file).some(
+			(l) => l.quote === "none" && l.value.includes("#"),
+		)
+			? ["# inside a bare value"]
+			: []),
+		...(singlyAssigned(plan.file).some(
+			(l) => l.quote === "single" && l.value.includes("'"),
+		)
+			? ["quote inside a quoted value"]
+			: []),
 	],
 	model: (plan) => {
 		const keys = [
@@ -1587,11 +1727,6 @@ oracleProperty({
 		return {
 			keys,
 			values: allLines(plan.file)
-				// How a comment after a closing quote reads is open: only the key is owed.
-				.filter(
-					(line) =>
-						line.kind !== "assign" || line.trailing !== " # note",
-				)
 				.flatMap((line): [string, string][] =>
 					line.kind === "assign" &&
 					assignCount(plan.file, line.key) === 1
@@ -1609,6 +1744,19 @@ oracleProperty({
 			writeFileSync(crlf, renderFile(plan.file, "\r\n"));
 			observe("lf", sortedEntries(readEnvFile(lf)));
 			observe("crlf", sortedEntries(readEnvFile(crlf)));
+			const missing = join(dir, "missing.env");
+			try {
+				readEnvFile(missing);
+				observe("missing file", null);
+			} catch (error) {
+				// The directory differs per run; the check owes the path relative to it.
+				observe(
+					"missing file",
+					(error instanceof Error ? error.message : String(error))
+						.split(dir)
+						.join("<dir>"),
+				);
+			}
 		}),
 	check: (_plan, observations, expected) => {
 		const error = errorVerdict(observations, LINE_ENDINGS);
@@ -1616,6 +1764,13 @@ oracleProperty({
 		const lf = valueAt<[string, string][]>(observations, "lf");
 		const crlf = valueAt<[string, string][]>(observations, "crlf");
 		return (
+			differs(
+				"missing file",
+				LINE_ENDINGS,
+				valueAt<string | null>(observations, "missing file"),
+				`Env file not found: ${join("<dir>", "missing.env")}`,
+				"reading a path with no file did not fail with its path (null: returned)",
+			) ??
 			differs(
 				"lf",
 				LINE_ENDINGS,
@@ -1644,6 +1799,25 @@ oracleProperty({
 		);
 	},
 	calibrations: [
+		{
+			name: "a comment read as part of the value",
+			law: LINE_ENDINGS,
+			history: { constructed: "comment after a value" },
+			corrupt: (trace) =>
+				trace.map((o) =>
+					o.checkpoint === "lf"
+						? {
+								...o,
+								value: (o.value as [string, string][]).map(
+									([key, value]): [string, string] =>
+										key === "PGHOST"
+											? [key, `${value}\t# note`]
+											: [key, value],
+								),
+							}
+						: o,
+				),
+		},
 		{
 			name: "a CRLF read that invents a key",
 			law: LINE_ENDINGS,
@@ -1778,6 +1952,9 @@ oracleProperty({
 const REPORTED = "reported keys";
 const sortedSet = (keys: readonly string[]): string[] =>
 	[...new Set(keys)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+/** A reported list as a set; `new Set(undefined)` is empty, so a missing list is kept apart. */
+const reportedSet = (keys: readonly string[] | undefined): string[] | null =>
+	Array.isArray(keys) ? sortedSet(keys) : null;
 oracleProperty({
 	id: "env-file-reported-keys",
 	law: {
@@ -1885,11 +2062,11 @@ oracleProperty({
 				"reported",
 				REPORTED,
 				{
-					written: sortedSet(reported.written),
-					removed: sortedSet(reported.removed),
+					written: reportedSet(reported.written),
+					removed: reportedSet(reported.removed),
 				},
 				expected,
-				"mergeEnvFile reported other keys than it wrote or removed",
+				"mergeEnvFile reported other keys than it wrote or removed (null: not a list)",
 			) ?? pass
 		);
 	},

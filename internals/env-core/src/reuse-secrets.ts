@@ -12,14 +12,12 @@ import {
 	credentialName,
 	defaultAiGatewayCredential,
 	defaultStorageCredential,
-	type FetchEnvKeysState,
 	type FetchEnvOptions,
 	type FunctionHostSuffixMode,
 	fetchEnvKeysState,
 	isLiveCredential,
 	NEON_ENV_VAR_KEYS,
 	policyEnvKeys,
-	type RealtimePoll,
 	resolveBranchPolicy,
 	toEntries,
 } from "./env.js";
@@ -48,8 +46,10 @@ export interface CredentialOutcome {
 	 */
 	revoked: string[];
 	/**
-	 * Replaced credentials left live because the pull was scoped or a service
-	 * outside the pull may still use them.
+	 * `tokenId`s this call superseded but left live, because `revokeSuperseded` was `false`.
+	 * The counterpart to {@link CredentialOutcome.revoked}: exactly the ids that would be
+	 * there instead. Lets a caller name what it orphaned rather than saying that it might
+	 * have orphaned something — always empty on the default path.
 	 */
 	superseded: string[];
 }
@@ -109,9 +109,6 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		 * `.env` file, typically. Defaults to `process.env`.
 		 */
 		env?: NodeJS.ProcessEnv;
-		/** File pulls can mix keys from different branches through independent selections. */
-		requireAuthMatch?: boolean;
-		realtimePoll?: RealtimePoll;
 		/**
 		 * Resolve only these OS-level env vars. Omit for every key the policy enables.
 		 * Credential verification and minting are scoped to this same selection.
@@ -137,7 +134,6 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 ): Promise<ReusedBranchEnv> {
 	const {
 		env: source = process.env,
-		requireAuthMatch = false,
 		keys: requestedKeys,
 		revokeSuperseded = true,
 		resolvedBranch,
@@ -188,7 +184,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 			{ branch, desired },
 		);
 		return {
-			vars: preferPersisted(fetched, source, branch.id, requireAuthMatch),
+			vars: preferPersisted(toEntries(fetched.env), source),
 			credential: {
 				issued: false,
 				keys: [],
@@ -209,12 +205,11 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	);
 	const gatewayComplete = Boolean(persisted.apiToken);
 
-	const credentials =
+	const listed =
 		(storageCredentialManaged && persisted.accessKeyId !== "") ||
 		(gatewayCredentialManaged && persisted.apiToken !== "")
 			? await api.listCredentials(options.projectId, branch.id)
-			: undefined;
-	const listed = credentials ?? [];
+			: [];
 	const named =
 		listed.length > 0
 			? namedCredentials(listed, persisted)
@@ -253,7 +248,6 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		{
 			...fetchOptions,
 			api,
-			...(credentials ? { credentials } : {}),
 			...(keptSecretKeys.length > 0 && requested === null
 				? { omitKeys: keptSecretKeys }
 				: {}),
@@ -264,7 +258,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		{ branch, desired },
 	);
 
-	const vars = preferPersisted(fetched, source, branch.id, requireAuthMatch);
+	const vars = preferPersisted(toEntries(fetched.env), source);
 	for (const key of keptSecretKeys) {
 		const value = source[key];
 		if (value !== undefined) vars[key] = value;
@@ -292,7 +286,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	// another checkout, or a deployed function.
 	//
 	// Revoked *after* the fetch, so a failed fetch leaves the caller's existing secrets working.
-	const ours = new Map<string, NeonCredentialMeta>();
+	const ours = new Set<string>();
 	for (const meta of [
 		storageCredentialManaged && !keepStorage ? named.storage : null,
 		gatewayCredentialManaged && !keepGateway ? named.gateway : null,
@@ -302,32 +296,13 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 			meta.principalType === "user" &&
 			meta.name === credentialName(branch.name)
 		) {
-			ours.set(meta.tokenId, meta);
+			ours.add(meta.tokenId);
 		}
 	}
-	// A fallback credential can back both services. Replacing one secret
-	// does not supersede the credential if the other secret is still in use.
-	if (storageCredentialSelected && keepStorage && named.storage) {
-		ours.delete(named.storage.tokenId);
-	}
-	if (gatewayCredentialSelected && keepGateway && named.gateway) {
-		ours.delete(named.gateway.tokenId);
-	}
-	const revoked: string[] = [];
-	const superseded: string[] = [];
-	for (const [tokenId, { scopes }] of ours) {
-		if (
-			!revokeSuperseded ||
-			(!gatewayCredentialSelected &&
-				scopes.includes("ai_gateway:invoke")) ||
-			(!storageCredentialSelected &&
-				scopes.some((scope) => scope.startsWith("storage:")))
-		) {
-			superseded.push(tokenId);
-			continue;
+	if (revokeSuperseded) {
+		for (const tokenId of ours) {
+			await api.revokeCredential(options.projectId, branch.id, tokenId);
 		}
-		await api.revokeCredential(options.projectId, branch.id, tokenId);
-		revoked.push(tokenId);
 	}
 
 	return {
@@ -336,8 +311,8 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 			issued: true,
 			keys: secretKeys,
 			fresh: secretKeys.filter((key) => !keptSecretKeys.includes(key)),
-			revoked,
-			superseded,
+			revoked: revokeSuperseded ? [...ours] : [],
+			superseded: revokeSuperseded ? [] : [...ours],
 		},
 	};
 }
@@ -357,53 +332,22 @@ function readPersistedSecrets(source: NodeJS.ProcessEnv): PersistedSecrets {
  * Keep a persisted value rather than overwriting it with an empty fetched one.
  *
  * Neon Auth's `base_url` is the case that needs this: integrations created before the API
- * returned it answer with an empty string. Both the saved branch ID and the saved
- * JWKS can change independently of the base URL on a scoped pull.
+ * returned it answer with an empty string, and the persisted copy is the only one left. An
+ * empty fetched value never carries more information than a non-empty persisted one, so
+ * preferring the latter is safe for every var — and it keeps a pull from blanking a working
+ * line in someone's `.env`.
  */
 function preferPersisted(
-	fetched: FetchEnvKeysState,
+	vars: Record<string, string>,
 	source: NodeJS.ProcessEnv,
-	branchId: string,
-	requireAuthMatch: boolean,
 ): Record<string, string> {
-	const vars = toEntries(fetched.env);
-	const previous = source[NEON_ENV_VAR_KEYS.branch.id];
-	const { baseUrl, jwksUrl } = NEON_ENV_VAR_KEYS.auth;
-	for (const [key, value] of Object.entries(vars)) {
+	const out = { ...vars };
+	for (const [key, value] of Object.entries(out)) {
 		if (value !== "") continue;
 		const persisted = source[key];
-		if (!persisted) continue;
-		if (
-			key === baseUrl &&
-			(requireAuthMatch || previous || source[jwksUrl])
-		) {
-			const liveJwks = fetched.authSnapshot?.jwksUrl;
-			if (
-				!liveJwks ||
-				!URL.canParse(persisted) ||
-				!URL.canParse(liveJwks)
-			)
-				continue;
-			const base = new URL(persisted);
-			const live = new URL(liveJwks);
-			if (
-				base.search ||
-				base.hash ||
-				!["http:", "https:"].includes(base.protocol)
-			)
-				continue;
-			const prefix = base.href.replace(/\/$/, "");
-			if (
-				live.href !== `${prefix}/.well-known/jwks.json` &&
-				live.href !== `${prefix}/jwks.json`
-			)
-				continue;
-		} else if (previous && previous !== branchId) {
-			continue;
-		}
-		vars[key] = persisted;
+		if (persisted !== undefined && persisted !== "") out[key] = persisted;
 	}
-	return vars;
+	return out;
 }
 
 /**

@@ -25,6 +25,6 @@ type FunctionsDeployInputKeys = keyof FunctionsDeployInputSchema["shape"];
 
 export const functionsDeployShapePreserved: "environment" extends FunctionsDeployInputKeys
 	? "config" extends FunctionsDeployInputKeys
-		? never
-		: true
+		? true
+		: never
 	: never = true;

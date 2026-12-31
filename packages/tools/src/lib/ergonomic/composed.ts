@@ -32,7 +32,7 @@ const pooledField = z
 const branchCreateFields = zod.zBranchCreateRequest.shape.branch.unwrap().shape;
 
 const parentIdField = branchCreateFields.parent_id.describe(
-	"Parent branch id (br-...). Omit for the project's default branch.",
+	"Parent br-... id. Omit for the default branch.",
 );
 const projectCreateFields = zod.zCreateProjectBody.shape.project.shape;
 
@@ -42,9 +42,7 @@ const computeSettingsSchema = z
 		max_cu: zod.zComputeUnit.optional(),
 		suspend_timeout_seconds: zod.zSuspendTimeoutSeconds.optional(),
 	})
-	.describe(
-		"Autoscaling limits and suspend timeout for the read-write endpoint.",
-	)
+	.describe("Autoscaling limits and suspend timeout.")
 	.optional();
 
 const mapCompute = (
@@ -87,11 +85,17 @@ export const createBranchInputSchema = z
 			.describe(
 				"RFC 3339 time on the parent, e.g. 2026-01-02T03:04:05Z.",
 			),
+		schema_only: z
+			.boolean()
+			.describe(
+				"Copy the schema without rows into a root branch, which has no parent to reset from.",
+			)
+			.optional(),
 		compute: computeSettingsSchema,
 		no_compute: z
 			.boolean()
 			.describe(
-				"Skip the read-write endpoint. Default false. Cannot be combined with compute.",
+				"Skip the read-write endpoint. Invalid with compute or schema_only.",
 			)
 			.optional(),
 	})
@@ -110,6 +114,14 @@ export const createBranchInputSchema = z
 			ctx.addIssue({
 				code: "custom",
 				message: NO_COMPUTE_WITH_COMPUTE,
+				path: ["no_compute"],
+			});
+		}
+		if (value.schema_only === true && value.no_compute === true) {
+			ctx.addIssue({
+				code: "custom",
+				message:
+					"schema_only needs a read-write compute; omit no_compute.",
 				path: ["no_compute"],
 			});
 		}
@@ -185,7 +197,7 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 		.string()
 		.min(1)
 		.describe(
-			'LogQL stream selector with optional line filters, e.g. {entity_type="function"} |= "error". The source label is entity_type. No parsers, formatting stages, or metric queries.',
+			"One selector with line or string-metadata filters, or sum by (...) (count_over_time(...[range])). Source label: entity_type. No parsers or other metrics.",
 		),
 	since: z
 		.string()
@@ -203,11 +215,17 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 			"Window end as RFC 3339 or Unix nanoseconds. Defaults to now.",
 		)
 		.optional(),
+	step: z
+		.union([z.string(), z.number()])
+		.describe(
+			"Seconds (60) or duration (1m) between points; match [range] to sum.",
+		)
+		.optional(),
 	limit: z
 		.number()
 		.int()
 		.positive()
-		.describe("Maximum log lines. The server enforces its own cap.")
+		.describe("Max log lines for log queries; server cap applies.")
 		.optional(),
 	direction: z
 		.enum(["forward", "backward"])
@@ -216,21 +234,32 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 });
 
 const lokiQueryRangeOutputSchema = z.looseObject({
-	status: z.string().describe("Loki's response status, `success`."),
+	status: z.string().describe("Expected: success."),
 	data: z
-		.looseObject({
-			resultType: z.string(),
-			result: z.array(
-				z.looseObject({
-					stream: z.record(z.string(), z.string()),
-					values: z.array(z.array(z.string())),
-				}),
-			),
-		})
+		.discriminatedUnion("resultType", [
+			z.looseObject({
+				resultType: z.literal("streams"),
+				result: z.array(
+					z.looseObject({
+						stream: z.record(z.string(), z.string()),
+						values: z.array(z.tuple([z.string(), z.string()])),
+					}),
+				),
+			}),
+			z.looseObject({
+				resultType: z.literal("matrix"),
+				result: z.array(
+					z.looseObject({
+						metric: z.record(z.string(), z.string()),
+						values: z.array(z.tuple([z.number(), z.string()])),
+					}),
+				),
+			}),
+		])
 		.describe(
-			"Log streams: each has its labels and `[timestamp_ns, line]` pairs.",
+			"Streams [ns, line] or matrix [seconds, count]. Overlaps don't sum.",
 		),
-	warnings: z.array(z.string()).nullish().describe("Loki query warnings."),
+	warnings: z.array(z.string()).nullish().describe("Includes row caps."),
 });
 
 export const lokiQueryRangeTool = (options: ToolClientOptions) =>
@@ -241,7 +270,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 			id: publishedId("logs.loki.queryRange"),
 			title: "Query branch logs (Loki)",
 			description:
-				"Runs a LogQL range query on a branch's logs and returns Loki's response: data.result groups lines by stream label as [nanosecond timestamp, line]. {{logs.query}} has structured filters; {{logs.fields}} and {{logs.fieldValues}} list labels. No cursor: limit lines, or the silent 10,000 cap, may mean more exist; narrow the window.",
+				"Returns Loki streams or histogram matrices. Capped logs may be incomplete; no cursor. Use {{logs.query}} for records or {{logs.fields}}/{{logs.fieldValues}} for labels.",
 			inputSchema: lokiQueryRangeInputSchema,
 			outputSchema: lokiQueryRangeOutputSchema,
 			annotations: {
@@ -269,6 +298,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 					since: input.since,
 					start: input.start,
 					end: input.end,
+					step: input.step,
 					limit: input.limit,
 					direction: input.direction,
 				},
@@ -390,7 +420,7 @@ export const createBranchTool = (options: ToolClientOptions) =>
 			id: publishedId("branches.create"),
 			title: "Create branch",
 			description:
-				"Creates a branch from the parent's latest data by default. For recovery, pass either parent_lsn or parent_timestamp within the parent's restore window. Adds a read-write compute unless no_compute and waits for readiness. Returns no connection string; use {{postgres.connectionString}}.",
+				"Creates a branch from the parent's latest data, or only its schema with schema_only. For recovery, pass parent_lsn or parent_timestamp within the parent's restore window. Adds a read-write compute unless no_compute and waits until ready. Returns no connection string; use {{postgres.connectionString}}.",
 			inputSchema: createBranchInputSchema,
 			outputSchema: output.Branch,
 			annotations: writeAnnotations,
@@ -404,11 +434,16 @@ export const createBranchTool = (options: ToolClientOptions) =>
 				tags: ["Branch"],
 			},
 		},
-		(neon, { project_id, compute, no_compute, ...branch }, signal) =>
+		(
+			neon,
+			{ project_id, compute, no_compute, schema_only, ...branch },
+			signal,
+		) =>
 			neon.branches.create(
 				{
 					projectId: project_id,
 					...branch,
+					...(schema_only ? { init_source: "schema-only" } : {}),
 					...(no_compute
 						? { noCompute: true }
 						: { compute: mapCompute(compute) }),
@@ -489,7 +524,7 @@ export const createProjectTool = (options: ToolClientOptions) =>
 	);
 
 const projectConnectionOutputSchema = z.looseObject({
-	project: output.Project.describe("Created project."),
+	project: output.Project,
 	connectionString: z
 		.string()
 		.describe("Default branch database connection string."),

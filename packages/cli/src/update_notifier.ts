@@ -2,7 +2,8 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import semver from "semver";
+import gt from "semver/functions/gt.js";
+import valid from "semver/functions/valid.js";
 import which from "which";
 import { isCi } from "./env.js";
 import { log } from "./log.js";
@@ -113,9 +114,9 @@ export const formatUpdateNotice = ({
 	upgradeCommand,
 }: UpdateNoticeOptions): string | undefined => {
 	if (
-		semver.valid(currentVersion) === null ||
-		semver.valid(latestVersion) === null ||
-		!semver.gt(latestVersion, currentVersion)
+		valid(currentVersion) === null ||
+		valid(latestVersion) === null ||
+		!gt(latestVersion, currentVersion)
 	) {
 		return undefined;
 	}
@@ -432,7 +433,7 @@ export const recordLatestVersion = (
 	source: UpdateSource,
 	latestVersion: string,
 ): void => {
-	if (semver.valid(latestVersion) === null) return;
+	if (valid(latestVersion) === null) return;
 
 	const cache = cacheForUpdateSource(readUpdateCheckCache(cachePath), source);
 	if (cache === undefined) return;

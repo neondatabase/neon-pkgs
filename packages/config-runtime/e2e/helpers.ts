@@ -21,12 +21,13 @@ export function makeRealApi(): NeonApi {
  */
 export async function bootstrapProject(
 	api: NeonApi,
-	args: { name: string; region: string },
+	args: { name: string; region: string; pgVersion?: number },
 ): Promise<string> {
 	const org = configuredOrgId();
 	const created = await api.createProject({
 		name: args.name,
 		regionId: args.region,
+		...(args.pgVersion ? { pgVersion: args.pgVersion } : {}),
 		...(org ? { orgId: org } : {}),
 	});
 	return created.id;

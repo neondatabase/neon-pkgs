@@ -34,6 +34,11 @@ export interface SubscriptionEventSink {
 	admitted(): void;
 	retryScheduled(code: string, attempt: number, delayMs: number): void;
 	renewalStarted(): void;
+	/**
+	 * Realtime might end the held capability before a `renew` reaches it, so
+	 * the subscription subscribes again with the replacement instead.
+	 */
+	resubscribedBeforeExpiry(): void;
 	renewalFailed(error: unknown): void;
 	renewed(): void;
 	unsubscribed(): void;

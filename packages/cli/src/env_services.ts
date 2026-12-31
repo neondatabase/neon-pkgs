@@ -2,7 +2,11 @@ import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
 import { didYouMean, REDACTED_INVALID_VALUE } from "./errors.js";
 import { NEON_SERVICES, type NeonService } from "./neon_services.js";
 
-export const ENV_PULL_SERVICES = NEON_SERVICES;
+/** Lakebase Search is a pair of Postgres extensions and contributes no env vars. */
+export const ENV_PULL_SERVICES = NEON_SERVICES.filter(
+	(service): service is Exclude<NeonService, "search"> =>
+		service !== "search",
+);
 
 export const ENV_PULL_KEYS = [
 	...Object.values(NEON_ENV_VAR_KEYS.postgres),
@@ -36,6 +40,7 @@ const SERVICE_ENV_KEYS: Record<NeonService, readonly EnvPullKey[]> = {
 	"object-storage": Object.values(NEON_ENV_VAR_KEYS.storage),
 	"ai-gateway": Object.values(NEON_ENV_VAR_KEYS.aiGateway),
 	functions: [NEON_ENV_VAR_KEYS.branch.functionHostSuffix],
+	search: [],
 };
 
 /**

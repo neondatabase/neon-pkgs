@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 import chalk from "chalk";
 import {
 	BRANCH_ENV_KEYS,
@@ -25,9 +25,11 @@ export const row = (label: string, value: string): string =>
 /** Relative to `cwd` when the file is inside it, else absolute with the home directory as `~`. */
 export const displayPath = (file: string, cwd: string): string => {
 	const rel = relative(cwd, file);
-	if (rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) return rel;
+	if (rel !== "" && rel.split(sep, 1)[0] !== ".." && !isAbsolute(rel)) {
+		return rel;
+	}
 	const home = homedir();
-	return file.startsWith(`${home}/`) ? `~${file.slice(home.length)}` : file;
+	return file.startsWith(home + sep) ? `~${file.slice(home.length)}` : file;
 };
 
 const BRANCH_GROUP = "Branch";
@@ -93,7 +95,6 @@ export const formatPulledEnv = (
 	/** The cwd, or the neon.ts directory when the files come from `envFiles`. */
 	relativeTo: string,
 	branch?: ResolvedBranchRef,
-	cwd = relativeTo,
 ): string => {
 	const fresh = new Set(outcome.credential?.fresh ?? []);
 	const count = outcome.written.length;
@@ -137,27 +138,12 @@ export const formatPulledEnv = (
 			row("", 'Use functionBaseUrl("<slug>") from @neon/env instead.'),
 		);
 	}
-	const withheldStorage = outcome.withheld?.includes("object-storage");
-	if (withheldStorage && !several) {
+	if (outcome.withheld?.includes("object-storage")) {
 		lines.push(
 			row(
 				"Not pulled",
 				`Object Storage, to keep the AWS_* keys already in ${files.map(pathOf).join(", ")}. ` +
 					`Use \`${getCliName()} env pull -s object-storage\` to replace them.`,
-			),
-		);
-	}
-	for (const write of files) {
-		if (!write.keptAws && !(withheldStorage && several)) continue;
-		const path = relative(cwd, write.file);
-		const fileArg = /^[\w@%+=:,./-]+$/.test(path)
-			? path
-			: `'${path.replace(/'/g, "'\\''")}'`;
-		lines.push(
-			row(
-				"Not pulled",
-				`Object Storage in ${pathOf(write)}, to keep its AWS_* settings. ` +
-					`Use \`${getCliName()} env pull -s object-storage --file ${fileArg}\` to replace them.`,
 			),
 		);
 	}

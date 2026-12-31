@@ -372,6 +372,14 @@ export const findConfigObject = (
 	return candidates[0];
 };
 
+/** Whether `source` calls `defineConfig` outside comments and strings. */
+export const callsDefineConfig = (source: string): boolean => {
+	const kinds = classify(source);
+	return [...source.matchAll(/\bdefineConfig\s*\(/g)].some(
+		(call) => kinds[call.index] === CODE,
+	);
+};
+
 /** Start index of the line containing `index`. */
 export const lineStart = (source: string, index: number): number =>
 	source.lastIndexOf("\n", index - 1) + 1;

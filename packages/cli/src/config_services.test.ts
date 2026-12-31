@@ -4,6 +4,7 @@ import {
 	claimableDataApiCreateBody,
 	claimableRealtimeOptions,
 	declaredNeonServices,
+	realtimeOriginsPolicy,
 } from "./config_services.js";
 
 describe("declaredNeonServices", () => {
@@ -80,6 +81,25 @@ describe("claimableRealtimeOptions", () => {
 		expect(claimableRealtimeOptions(config)).toEqual({
 			allowed_origins: ["http://localhost:3000"],
 		});
+	});
+
+	it("leaves a function to realtimeOriginsPolicy, which keeps only Realtime", () => {
+		const allowedOrigins = () => ["http://localhost:3000"];
+		const config = defineConfig({
+			auth: true,
+			preview: { realtime: { allowedOrigins } },
+		});
+		expect(claimableRealtimeOptions(config)).toBeUndefined();
+		expect(realtimeOriginsPolicy(config)).toEqual({
+			preview: { realtime: { allowedOrigins } },
+		});
+		expect(
+			realtimeOriginsPolicy(
+				defineConfig({
+					preview: { realtime: { allowedOrigins: ["*"] } },
+				}),
+			),
+		).toBeUndefined();
 	});
 
 	it("omits the body when Realtime is off or leaves origins alone", () => {

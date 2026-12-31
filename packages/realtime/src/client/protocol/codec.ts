@@ -75,7 +75,11 @@ export function decodeServerFrame(text: string): DecodedServerFrame {
 	const message = value as ServerMessage;
 	validateServerUtf8Limits(message as WireRecord);
 	let mvcc: ParsedMvccSnapshot | undefined;
-	if (message.type === "baseline_sync_start" || message.type === "progress") {
+	if (
+		message.type === "baseline_sync_start" ||
+		message.type === "subset_start" ||
+		message.type === "progress"
+	) {
 		try {
 			mvcc = parseMvccSnapshot(message.mvcc);
 		} catch (error) {
@@ -188,6 +192,7 @@ function validateClientUtf8Limits(message: WireRecord): void {
 	switch (wireString(message, "type")) {
 		case "subscribe":
 		case "renew":
+		case "read_subset":
 			assertMaxUtf8Bytes(
 				wireString(message, "authorization"),
 				"authorization",

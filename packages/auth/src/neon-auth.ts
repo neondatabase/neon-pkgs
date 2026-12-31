@@ -23,18 +23,11 @@ export interface NeonAuthConfig<T extends NeonAuthAdapter> {
 		url: string,
 		fetchOptions?: { headers?: Record<string, string> },
 	) => T;
-	/**
-	 * When true, automatically uses an anonymous token when no user session exists.
-	 * This enables RLS-based data access for users with the anonymous role.
-	 * @default false
-	 */
-	allowAnonymous?: boolean;
 }
 
 /**
  * Extended configuration for createInternalNeonAuth.
- * Includes fetchOptions for SDK identification headers.
- * @internal - Used by neon-js for header injection
+ * @internal - Used by neon-js
  */
 interface NeonAuthConfigInternal<T extends NeonAuthAdapter>
 	extends NeonAuthConfig<T> {
@@ -46,6 +39,8 @@ interface NeonAuthConfigInternal<T extends NeonAuthAdapter>
 	fetchOptions?: {
 		headers?: Record<string, string>;
 	};
+	/** When true, `getJWTToken` returns an anonymous token while no user is signed in. */
+	allowAnonymous?: boolean;
 }
 
 /**
@@ -81,7 +76,8 @@ export type NeonAuth<T extends NeonAuthAdapter> = {
  *
  * @example SupabaseAuthAdapter - Supabase-compatible API
  * ```typescript
- * import { createAuthClient, SupabaseAuthAdapter } from '@neon/auth';
+ * import { createAuthClient } from '@neon/auth';
+ * import { SupabaseAuthAdapter } from '@neon/auth/vanilla/adapters';
  *
  * const auth = createAuthClient('https://auth.example.com', {
  *   adapter: SupabaseAuthAdapter(),
@@ -94,7 +90,8 @@ export type NeonAuth<T extends NeonAuthAdapter> = {
  *
  * @example BetterAuthVanillaAdapter - Direct Better Auth API
  * ```typescript
- * import { createAuthClient, BetterAuthVanillaAdapter } from '@neon/auth';
+ * import { createAuthClient } from '@neon/auth';
+ * import { BetterAuthVanillaAdapter } from '@neon/auth/vanilla/adapters';
  *
  * const auth = createAuthClient('https://auth.example.com', {
  *   adapter: BetterAuthVanillaAdapter(),
@@ -108,7 +105,8 @@ export type NeonAuth<T extends NeonAuthAdapter> = {
  *
  * @example BetterAuthReactAdapter - Better Auth with React hooks
  * ```typescript
- * import { createAuthClient, BetterAuthReactAdapter } from '@neon/auth';
+ * import { createAuthClient } from '@neon/auth';
+ * import { BetterAuthReactAdapter } from '@neon/auth/react/adapters';
  *
  * const auth = createAuthClient('https://auth.example.com', {
  *   adapter: BetterAuthReactAdapter(),
@@ -116,7 +114,7 @@ export type NeonAuth<T extends NeonAuthAdapter> = {
  *
  * // Direct Better Auth API with React hooks
  * await auth.signIn.email({ email, password });
- * const session = auth.useSession(); // React hook
+ * const session = auth.useSession(); // React hook, for use in a component
  * ```
  */
 export function createInternalNeonAuth<

@@ -6,7 +6,12 @@ import {
 import { parseBranchTtl, parseSuspendTimeout } from "./duration.js";
 import { externalPackageRoot } from "./external-packages.js";
 import { isWildcardPattern, validatePattern } from "./patterns.js";
-import { COMPUTE_UNITS, type FunctionBundlerInput } from "./types.js";
+import {
+	AUTH_WEBHOOK_EVENTS,
+	COMPUTE_UNITS,
+	type FunctionBundlerInput,
+	type RealtimeAllowedOriginsFn,
+} from "./types.js";
 
 /** Autoscaling max from the compute size table; larger sizes are fixed-size only. */
 const AUTOSCALING_MAX_CU = 16;
@@ -99,6 +104,196 @@ export const serviceToggleInputSchema = z.union([
 	serviceToggleSchema,
 ]);
 
+const authFlag = z.boolean().optional();
+// The property must be present, but process.env may be unset until deploy.
+const credential = z.string().or(z.undefined());
+const socialCredentials = z.strictObject({
+	enabled: authFlag,
+	clientId: credential,
+	clientSecret: credential,
+});
+const removeProvider = z.strictObject({ enabled: z.literal(false) });
+const socialProviderError = {
+	error: "Only Google supports shared credentials. Supply clientId and clientSecret or set { enabled: false } to remove the provider.",
+};
+const socialProvider = z
+	.union([socialCredentials, removeProvider], socialProviderError)
+	.optional();
+const authUrl = z.url().refine((value) => {
+	if (!URL.canParse(value)) return true;
+	const url = new URL(value);
+	return !url.username && !url.password;
+}, "URL must not contain credentials");
+
+const trustedOrigin = authUrl.refine((value) => {
+	if (!URL.canParse(value)) return false;
+	const { hostname } = new URL(value);
+	return (
+		/^https?:\/\/[^/?#\\\s]+$/i.test(value) &&
+		(!hostname.includes("*") || /^\*\.[^*]+$/.test(hostname))
+	);
+}, "Expected an HTTP(S) origin without a trailing slash. A wildcard must be the entire leftmost label.");
+
+const oauthOptions = {
+	loginPage: authUrl.optional(),
+	consentPage: authUrl.optional(),
+	resources: z.array(authUrl).optional(),
+};
+
+function plugin<T extends z.ZodRawShape>(shape: T) {
+	return z
+		.union([z.boolean(), z.strictObject({ enabled: authFlag, ...shape })])
+		.optional();
+}
+
+export const authConfigSchema = z
+	.strictObject({
+		enabled: authFlag,
+		appName: z.string().min(1).max(256).optional(),
+		allowLocalhost: authFlag,
+		trustedOrigins: z.array(trustedOrigin).optional(),
+		logsExport: authFlag,
+		emailAndPassword: z
+			.strictObject({
+				enabled: authFlag,
+				requireEmailVerification: authFlag,
+				disableSignUp: authFlag,
+				revokeSessionsOnPasswordReset: authFlag,
+			})
+			.optional(),
+		emailVerification: z
+			.strictObject({
+				sendOnSignUp: authFlag,
+				sendOnSignIn: authFlag,
+				autoSignInAfterVerification: authFlag,
+			})
+			.optional(),
+		socialProviders: z
+			.strictObject({
+				google: z
+					.union(
+						[z.literal(true), socialCredentials, removeProvider],
+						{
+							error: "Set Google to true for shared credentials, supply clientId and clientSecret, or set { enabled: false } to remove it.",
+						},
+					)
+					.optional(),
+				github: socialProvider,
+				discord: socialProvider,
+				vercel: socialProvider,
+				microsoft: z
+					.union(
+						[
+							socialCredentials.extend({
+								tenantId: credential.optional(),
+							}),
+							removeProvider,
+						],
+						socialProviderError,
+					)
+					.optional(),
+				apple: z
+					.union(
+						[
+							socialCredentials.extend({
+								teamId: credential,
+								keyId: credential,
+							}),
+							removeProvider,
+						],
+						socialProviderError,
+					)
+					.optional(),
+			})
+			.optional(),
+		emailProvider: z
+			.union([
+				z.literal("shared"),
+				z.strictObject({
+					host: credential.optional(),
+					port: z.int().positive().max(65535),
+					username: credential.optional(),
+					password: credential.optional(),
+					senderEmail: z.email(),
+					senderName: z.string().optional(),
+				}),
+			])
+			.optional(),
+		plugins: z
+			.strictObject({
+				emailOTP: z
+					.strictObject({
+						overrideDefaultEmailVerification: z.boolean(),
+					})
+					.optional(),
+				magicLink: plugin({
+					expiresIn: z
+						.int()
+						.min(300)
+						.max(86400)
+						.multipleOf(60)
+						.optional(),
+					disableSignUp: authFlag,
+				}),
+				phoneNumber: plugin({
+					expiresIn: z.int().min(60).max(600).optional(),
+				}),
+				organization: plugin({
+					organizationLimit: z.int32().positive().optional(),
+					membershipLimit: z.int32().positive().optional(),
+					creatorRole: z.enum(["admin", "owner"]).optional(),
+					sendInvitationEmail: authFlag,
+				}),
+				oauthProvider: plugin(oauthOptions),
+				mcp: z
+					.strictObject({
+						enabled: authFlag,
+						...oauthOptions,
+						resource: authUrl,
+						allowDynamicClientRegistration: authFlag,
+					})
+					.optional(),
+				cimd: authFlag,
+			})
+			.refine(
+				({ oauthProvider, mcp }) =>
+					oauthProvider === undefined || mcp === undefined,
+				{
+					path: ["mcp"],
+					message:
+						"Choose either oauthProvider or mcp. MCP includes the OAuth provider.",
+				},
+			)
+			.refine(
+				({ cimd, mcp }) => cimd === undefined || mcp !== undefined,
+				{
+					path: ["cimd"],
+					message: "cimd requires the mcp plugin.",
+				},
+			)
+			.optional(),
+		webhooks: z
+			.union([
+				z.literal(false),
+				z.strictObject({
+					url: authUrl,
+					events: z.array(z.enum(AUTH_WEBHOOK_EVENTS)).optional(),
+					timeoutSeconds: z.int().min(1).max(10).optional(),
+				}),
+			])
+			.optional(),
+	})
+	.refine(
+		(auth) =>
+			auth.enabled !== false ||
+			!Object.entries(auth).some(
+				([key, value]) => key !== "enabled" && value !== undefined,
+			),
+		"Remove Auth settings or enable Auth; settings cannot be used with enabled: false.",
+	);
+
+export const authInputSchema = z.union([z.boolean(), authConfigSchema]);
+
 const realtimeAllowedOriginSchema = z
 	.string()
 	.max(2048)
@@ -125,19 +320,35 @@ const realtimeAllowedOriginSchema = z
 		}
 	});
 
-/** Realtime object form (`{ allowedOrigins?: string[] }`). */
+/** A list of allowed origins: the static form, and what the function form must return. */
+export const realtimeAllowedOriginsSchema = z
+	.array(realtimeAllowedOriginSchema)
+	.max(16)
+	.refine((origins) => !(origins.length > 1 && origins.includes("*")), {
+		message: '"*" cannot be combined with other allowed origins',
+	});
+
+/** Realtime settings for one branch (`{ allowedOrigins?: string[] }`). */
 export const realtimeConfigSchema = z.strictObject({
+	allowedOrigins: realtimeAllowedOriginsSchema.optional(),
+});
+
+const realtimeConfigInputSchema = z.strictObject({
 	allowedOrigins: z
-		.array(realtimeAllowedOriginSchema)
-		.max(16)
-		.refine((origins) => !(origins.length > 1 && origins.includes("*")), {
-			message: '"*" cannot be combined with other allowed origins',
-		})
+		.union([
+			realtimeAllowedOriginsSchema,
+			z.custom<RealtimeAllowedOriginsFn>(
+				(value) => typeof value === "function",
+			),
+		])
 		.optional(),
 });
 
 /** Realtime as written in a policy: a boolean or its settings object. */
-export const realtimeInputSchema = z.union([z.boolean(), realtimeConfigSchema]);
+export const realtimeInputSchema = z.union([
+	z.boolean(),
+	realtimeConfigInputSchema,
+]);
 
 /**
  * Reusable Data API runtime settings (camelCase mirror of the Neon API `DataAPISettings`).
@@ -237,6 +448,7 @@ const functionEnvVarSchema = z
 			.union([z.boolean(), z.literal("default-branch")])
 			.optional(),
 		onUndefined: z.enum(["unset", "skip"]).optional(),
+		type: z.enum(["secret", "config"]).optional(),
 	})
 	// superRefine, unlike .check, keeps its issues when the entry union reports them.
 	.superRefine((value, ctx) => {
@@ -269,7 +481,7 @@ const functionEnvEntrySchema = z.union(
 	{
 		error: (issue) =>
 			undefinedFunctionEnvMessage(issue) ??
-			'Expected a string or { value, required: true | false | "default-branch", onUndefined?: "unset" | "skip" }.',
+			'Expected a string or { value, required: true | false | "default-branch", onUndefined?: "unset" | "skip", type?: "secret" | "config" }.',
 	},
 );
 
@@ -428,7 +640,41 @@ const externalPackageEntrySchema = z.union([
  */
 const functionExternalPackagesSchema = z.array(externalPackageEntrySchema);
 
-const runtimeSchema = z.literal("nodejs24");
+const runtimeSchema = z.enum(["nodejs24", "python314"]);
+
+/** Python names, which `entrypoint` must be made of. */
+const PYTHON_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+// Python's reserved words, which `ast` would reject as a module or attribute name.
+const PYTHON_KEYWORDS = new Set(
+	"False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield".split(
+		" ",
+	),
+);
+
+const isPythonName = (part: string): boolean =>
+	PYTHON_NAME.test(part) && !PYTHON_KEYWORDS.has(part);
+
+/** `module:attr`: a dotted module path and one top-level name, as the runtime loads it. */
+const entrypointSchema = z.string().refine(
+	(value) => {
+		const [modulePath, attr, ...rest] = value.split(":");
+		return (
+			rest.length === 0 &&
+			modulePath !== undefined &&
+			attr !== undefined &&
+			modulePath.split(".").every(isPythonName) &&
+			isPythonName(attr)
+		);
+	},
+	{
+		error: 'entrypoint must be module:attr, for example "main:app" or "mysite.asgi:application"',
+	},
+);
+
+const buildCommandSchema = z.string().refine((value) => value.trim() !== "", {
+	error: "build must be a non-empty shell command",
+});
 
 const bundlerSchema = z.custom<FunctionBundlerInput>(
 	(value) =>
@@ -455,8 +701,8 @@ const entryIncludesFiles = (
 
 /**
  * Static definition of a function (existence). The slug is the record key (validated by
- * {@link functionSlugSchema}), so it is not a field here. Deploy tuning (`runtime`) lives
- * in the `branch` closure, not here.
+ * {@link functionSlugSchema}), so it is not a field here. `runtime` is static: the `branch`
+ * closure can only restate it.
  *
  * `externalPackages` entries are checked for contradictions: the same package named twice,
  * or named once bare and once through a subpath with a different `includeFiles`. Both state
@@ -474,12 +720,48 @@ export const functionDefSchema = z
 			}),
 		source: z.string().min(1),
 		env: functionEnvSchema.optional(),
+		runtime: runtimeSchema.optional(),
+		entrypoint: entrypointSchema.optional(),
+		build: buildCommandSchema.optional(),
 		externalPackages: functionExternalPackagesSchema.optional(),
 		bundler: bundlerSchema.optional(),
 		dev: functionDevConfigSchema.optional(),
 		customDomains: customDomainsSchema.optional(),
 	})
 	.check((ctx) => {
+		// The type-level split into NodeFunctionDef and PythonFunctionDef, for plain-JS callers.
+		const nodeOnly = (["bundler", "externalPackages"] as const).filter(
+			(key) => ctx.value[key] !== undefined,
+		);
+		const pythonOnly = (["entrypoint", "build"] as const).filter(
+			(key) => ctx.value[key] !== undefined,
+		);
+		if (ctx.value.runtime === "python314") {
+			for (const key of nodeOnly) {
+				ctx.issues.push({
+					code: "custom",
+					input: ctx.value[key],
+					path: [key],
+					message: `${key} only applies to Node functions, which esbuild bundles. Remove it from this python314 function`,
+				});
+			}
+			// Without an entrypoint the function runs DEFAULT_PYTHON_ENTRYPOINT (main:app).
+			return;
+		}
+		// Without a runtime a function is Node, so Python's options need it said explicitly.
+		for (const key of pythonOnly) {
+			ctx.issues.push({
+				code: "custom",
+				input: ctx.value[key],
+				path: [key],
+				message:
+					ctx.value.runtime === "nodejs24"
+						? `${key} only applies to Python functions, but this function's runtime is nodejs24`
+						: `${key} only applies to Python functions. Set runtime: "python314" on this function, or remove ${key}`,
+			});
+		}
+		if (pythonOnly.length > 0) return;
+
 		const entries = ctx.value.externalPackages ?? [];
 
 		// Other bundlers own their output, so `externalPackages` would be ignored.
@@ -784,9 +1066,10 @@ const envFilesInputSchema = z.unknown().check((ctx) => {
  */
 export const configInputSchema = z
 	.strictObject({
-		auth: serviceToggleInputSchema.optional(),
+		auth: authInputSchema.optional(),
 		dataApi: dataApiInputSchema.optional(),
 		aiGateway: serviceToggleInputSchema.optional(),
+		search: serviceToggleInputSchema.optional(),
 		functions: functionsRecordSchema.optional(),
 		buckets: z.record(bucketNameSchema, bucketDefSchema).optional(),
 		triggers: triggersRecordSchema.optional(),
@@ -954,17 +1237,66 @@ export function formatZodIssues(
 	error: z.ZodError,
 	unknownKeyHints: ReadonlyMap<string, string> = new Map(),
 ): string[] {
-	return error.issues.map((issue) => {
+	return error.issues.flatMap(authIssues).map((issue) => {
 		const path = renderPath(issue.path);
 		let message = normaliseIssueMessage(issue);
 		if (issue.code === "unrecognized_keys") {
 			for (const key of issue.keys) {
 				const hint = unknownKeyHints.get(path ? `${path}.${key}` : key);
 				if (hint) message += `. ${hint}`;
+				if (issue.path[0] === "auth") {
+					const suggestion = authKeyHint(issue.path.slice(1), key);
+					if (suggestion)
+						message += `. Did you mean "${suggestion}"?`;
+				}
 			}
 		}
 		return path ? `${path}: ${message}` : message;
 	});
+}
+
+// For toggle-or-object unions Zod reports "Invalid input" on the toggle, burying the field path.
+function authIssues(issue: z.core.$ZodIssue): z.core.$ZodIssue[] {
+	if (issue.path[0] !== "auth" || issue.code !== "invalid_union")
+		return [issue];
+	// Prefer credential field errors over the alternative provider removal shape.
+	const nested = issue.errors.find((branch) =>
+		branch.some(
+			(child) => child.path.length || child.code === "unrecognized_keys",
+		),
+	);
+	return nested
+		? nested.flatMap((child) =>
+				authIssues({
+					...child,
+					path: [...issue.path, ...child.path],
+				}),
+			)
+		: [issue];
+}
+
+function authKeyHint(
+	path: readonly PropertyKey[],
+	key: string,
+): string | undefined {
+	let schema: unknown = authConfigSchema;
+	for (const segment of path) {
+		if (schema instanceof z.ZodArray) schema = schema.element;
+		else if (schema instanceof z.ZodObject)
+			schema = schema.shape[String(segment)];
+		else return;
+		if (schema instanceof z.ZodOptional) schema = schema.unwrap();
+		if (schema instanceof z.ZodUnion) {
+			schema = schema.options.find(
+				(option) => option instanceof z.ZodObject,
+			);
+		}
+	}
+	if (!(schema instanceof z.ZodObject)) return;
+	const normalized = key.replace(/_/g, "").toLowerCase();
+	return Object.keys(schema.shape).find(
+		(candidate) => candidate.toLowerCase() === normalized,
+	);
 }
 
 /** Hints for unknown keys at the top level of the `defineConfig` input. */

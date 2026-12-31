@@ -1,7 +1,5 @@
 import {
-	authoredAiGateway,
 	authoredBuckets,
-	authoredFunctions,
 	type Config,
 	createNeonApiFromOptions,
 	ErrorCode,
@@ -20,12 +18,8 @@ import {
 	plan,
 	pullConfig,
 } from "@neon/config-runtime";
-import {
-	NEON_ENV_VAR_KEYS,
-	type RealtimePoll,
-	realtimePoll,
-	settledRealtime,
-} from "@neon-internals/env-core/env";
+import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
+import { withoutOriginsFunction } from "@neon-internals/env-core/realtime-origins";
 import {
 	type CredentialOutcome,
 	fetchEnvReusingSecrets,
@@ -69,11 +63,6 @@ export type DevEnvContext = {
 	 * keeping them.
 	 */
 	env?: NodeJS.ProcessEnv;
-	/** File pulls may have changed the saved Auth URL and JWKS independently. */
-	requireAuthMatch?: boolean;
-	/** A --file override leaves other envFiles targets using the old credential. */
-	partialTargets?: boolean;
-	realtimePoll?: RealtimePoll;
 	/**
 	 * Resolve env for exactly these services, ignoring any `neon.ts`. This is
 	 * `env pull --service`: an explicit selection is the user overriding the policy, so the
@@ -96,14 +85,12 @@ export type DevEnvContext = {
 	 */
 	implyAiGateway?: boolean;
 	/**
-	 * Limit implicitly selected credential-backed services (object storage, the
+	 * Limit the **no-`neon.ts`** resolution's credential-backed services (object storage, the
 	 * AI Gateway) to these. Object storage the branch has but this omits is left out and
 	 * reported as `withheld`. Listing `ai-gateway` implies it like
 	 * {@link DevEnvContext.implyAiGateway}.
 	 */
 	secretServices?: readonly NeonService[];
-	/** Extra services to check against the branch when a local policy omits them. */
-	refreshServices?: "all" | readonly NeonService[];
 	/**
 	 * Members of {@link DevEnvContext.services} the branch may not have yet. Each is resolved
 	 * when the branch has it and reported in `skipped` when it does not, instead of failing
@@ -125,6 +112,8 @@ export type DevEnvContext = {
 	policy?: Config | null;
 	/** Role for the Postgres URLs (`env pull --role-name`). Omit to let `fetchEnv` auto-pick. */
 	roleName?: string;
+	/** Database for the Postgres URLs. Omit to let `fetchEnv` auto-pick. */
+	databaseName?: string;
 	/**
 	 * This request is talking to Claimable Neon. Skip credential minting.
 	 * neon.ts is still the source of truth when it only declares Postgres, Auth,
@@ -180,8 +169,6 @@ export type ResolvedNeonEnvVars = ReusedBranchEnv & {
 	skipped?: readonly NeonService[];
 	/** Services the branch has that {@link DevEnvContext.secretServices} left out. */
 	withheld?: readonly NeonService[];
-	/** Discovered storage is written only to targets without third-party AWS settings. */
-	implicitStorage?: boolean;
 	/** Plan identifiers neon.ts declares that the branch lacks; see {@link DevEnvContext.skipUndeployed}. */
 	undeployed?: readonly string[];
 	/**
@@ -428,8 +415,7 @@ const resolveClaimableNeonEnvVars = async (
  *   0. {@link DevEnvContext.services} or {@link DevEnvContext.envKeys} is set -> that
  *      selection *is* the policy, and any `neon.ts` is ignored. See
  *      {@link resolveSelectedServices}.
- *   1. a `neon.ts` policy is found -> file pulls also check {@link DevEnvContext.refreshServices}
- *      on the branch, reporting missing declarations from the same reads. Otherwise we first
+ *   1. a `neon.ts` policy is found -> the policy is the source of truth. We first
  *      check it against the branch's live state (`plan`); if it declares a resource
  *      the branch is missing, we stop with a {@link DevEnvMismatchError} pointing at
  *      `neonctl deploy`, or with {@link DevEnvContext.skipUndeployed} resolve the rest.
@@ -454,20 +440,8 @@ const resolveClaimableNeonEnvVars = async (
  * handle them.
  */
 export const resolveNeonEnvVars = async (
-	input: DevEnvContext,
+	ctx: DevEnvContext,
 ): Promise<ResolvedNeonEnvVars> => {
-	const poll = realtimePoll(
-		Number(process.env.NEON_REALTIME_POLL_TIMEOUT_MS) || undefined,
-		Number(process.env.NEON_REALTIME_POLL_INTERVAL_MS) || undefined,
-	);
-	const ctx =
-		input.projectId && input.branchId && (input.api || input.apiKey)
-			? {
-					...input,
-					api: envPullApi(apiFor(input), poll),
-					realtimePoll: poll,
-				}
-			: input;
 	if (ctx.claimable) {
 		return await resolveClaimableNeonEnvVars(ctx);
 	}
@@ -489,37 +463,8 @@ export const resolveNeonEnvVars = async (
 					"--project-id / --branch.",
 			);
 		}
-		const declared = declaredNeonServices(config);
-		// An explicit false is a policy decision, not an omitted service.
-		const refresh =
-			ctx.refreshServices === "all"
-				? ENV_PULL_SERVICES
-				: (ctx.refreshServices ?? []);
-		const extra = refresh.filter((service) => {
-			switch (service) {
-				case "auth":
-					return config.auth === undefined;
-				case "data-api":
-					return config.dataApi === undefined;
-				case "realtime":
-					return config.preview?.realtime === undefined;
-				case "ai-gateway":
-					return (
-						authoredAiGateway(config) === undefined &&
-						ctx.secretServices?.includes("ai-gateway") === true
-					);
-				case "object-storage":
-					return !declared.includes(service);
-				default:
-					return false;
-			}
-		});
-		// Storage credentials cover the branch even if none of its buckets match the policy.
-		if (extra.length > 0 || refresh.includes("object-storage")) {
-			return await resolvePolicyWithExtras(ctx, config, declared, extra);
-		}
 		const undeployed = await undeployedResources(
-			withoutFunctionsAndTriggers(config),
+			withoutEnvIndependentResources(config),
 			ctx,
 		);
 		if (undeployed.length === 0) return await fetchAndProject(config, ctx);
@@ -557,13 +502,9 @@ export const resolveNeonEnvVars = async (
 				? { expiresAt: pulled.branch.expiresAt }
 				: {}),
 		};
-		// Without a policy a plain pull already owns the full storage bundle,
-		// including nonempty placeholders copied from .env.example.
-		const keep =
-			ctx.refreshServices === "all" ? undefined : ctx.secretServices;
 		const { config, withheld } = withholdSecretServices(
 			pulled.config,
-			keep,
+			ctx.secretServices,
 		);
 		// The AI Gateway is resolved separately because it has no read-back state.
 		const resolved =
@@ -576,12 +517,10 @@ export const resolveNeonEnvVars = async (
 						// Storage keys this pull leaves unrefreshed may name the credential a
 						// refreshed gateway token replaces.
 						revokeSuperseded:
-							keep === undefined ||
+							ctx.secretServices === undefined ||
 							config.preview?.buckets !== undefined,
 					})
-				: await fetchAndProject(config, ctx, {
-						resolvedBranch,
-					});
+				: await fetchAndProject(config, ctx, { resolvedBranch });
 		return {
 			...resolved,
 			...(withheld.length > 0 ? { withheld } : {}),
@@ -652,13 +591,18 @@ const resolveWithImpliedGateway = async (
 	branch: {
 		projectId: string;
 		branchId: string;
-		resolvedBranch?: NeonBranchSnapshot;
+		resolvedBranch: NeonBranchSnapshot;
 		revokeSuperseded?: boolean;
 	},
 ): Promise<ResolvedNeonEnvVars> => {
 	const unreachable = await credentialsUnreachable(ctx, branch);
 	if (unreachable === null) {
-		return await fetchAndProject(withAiGateway(config), ctx, branch);
+		return await fetchAndProject(withAiGateway(config), ctx, {
+			resolvedBranch: branch.resolvedBranch,
+			...(branch.revokeSuperseded === false
+				? { revokeSuperseded: false }
+				: {}),
+		});
 	}
 	// Deliberately does not assert that the project lacks the gateway: a read can also fail
 	// for a reason that has nothing to do with the feature, and this is not the place to
@@ -673,10 +617,8 @@ const resolveWithImpliedGateway = async (
 		].join(" and "),
 		unreachable,
 	);
-	// The file can still use the same credential for the unreachable gateway.
 	const pulled = await fetchAndProject(config, ctx, {
-		...branch,
-		revokeSuperseded: false,
+		resolvedBranch: branch.resolvedBranch,
 	});
 	return {
 		...pulled,
@@ -709,54 +651,6 @@ const apiFor = (ctx: DevEnvContext): NeonApi =>
 		...(ctx.apiHost ? { apiHost: ctx.apiHost } : {}),
 	});
 
-function shareRead<Args extends string[], T>(
-	read: (...args: Args) => Promise<T>,
-) {
-	let saved: { args: Args; result: Promise<T> } | undefined;
-	return (...args: Args) => {
-		if (!saved || args.some((arg, index) => arg !== saved?.args[index])) {
-			saved = { args, result: read(...args) };
-		}
-		return saved.result;
-	};
-}
-
-/** Discovery, policy checks and env resolution share reads for this pull only. */
-function envPullApi(api: NeonApi, poll: RealtimePoll): NeonApi {
-	const reads: Partial<NeonApi> = {
-		listBranchDatabases: shareRead((...args) =>
-			api.listBranchDatabases(...args),
-		),
-		getNeonAuth: shareRead((...args) => api.getNeonAuth(...args)),
-		getNeonDataApi: shareRead((...args) => api.getNeonDataApi(...args)),
-		listCredentials: shareRead((...args) => api.listCredentials(...args)),
-	};
-	const state = api.getProjectBranchRealtime?.bind(api);
-	const secret = api.getProjectBranchRealtimeSecret?.bind(api);
-	if (state) {
-		let readState = shareRead((project: string, branch: string) =>
-			settledRealtime(() => state(project, branch), poll),
-		);
-		reads.getProjectBranchRealtime = (...args) => readState(...args);
-		if (secret) {
-			reads.getProjectBranchRealtimeSecret = async (project, branch) => {
-				const value = await secret(project, branch);
-				// A rotation started after discovery. Poll the live state again.
-				if (value.pending) readState = state;
-				return value;
-			};
-		}
-	}
-	return new Proxy(api, {
-		get(target, key) {
-			const read = Reflect.get(reads, key);
-			if (read) return read;
-			const method = Reflect.get(target, key);
-			return typeof method === "function" ? method.bind(target) : method;
-		},
-	});
-}
-
 /**
  * Tier-0: resolve exactly what `--service` / `--env` selected, with `neon.ts` ignored.
  *
@@ -769,94 +663,6 @@ const resolveSelectedServices = async (
 	directServices: readonly NeonService[],
 	envKeys: readonly EnvPullKey[],
 ): Promise<ResolvedNeonEnvVars> => {
-	const { config, skipped, selectedKeys } = await readServiceConfig(
-		ctx,
-		directServices,
-		envKeys,
-	);
-	// A persisted credential may also back an unselected service.
-	const resolved = await fetchAndProject(config, ctx, {
-		keys: selectedKeys,
-		revokeSuperseded: false,
-	});
-	return skipped.length > 0 ? { ...resolved, skipped } : resolved;
-};
-
-/** A policy can manage just one part of a branch. Check the other services before pruning their keys. */
-const resolvePolicyWithExtras = async (
-	ctx: DevEnvContext,
-	policy: Config,
-	declared: readonly NeonService[],
-	extra: readonly NeonService[],
-): Promise<ResolvedNeonEnvVars> => {
-	const services = [
-		...declared,
-		...extra.filter((service) => service !== "ai-gateway"),
-	];
-	const { config, skipped, projectId, branchId, bucketsUnavailable } =
-		await readServiceConfig(
-			{ ...ctx, optionalServices: extra },
-			services,
-			[],
-			declared,
-		);
-	const undeployed: string[] = skipped
-		.filter(
-			(service) =>
-				declared.includes(service) && service !== "object-storage",
-		)
-		.map((service) => (service === "data-api" ? "dataApi" : service));
-	const buckets = Object.keys(authoredBuckets(config) ?? {});
-	const declaredBuckets = Object.keys(authoredBuckets(policy) ?? {});
-	for (const name of declaredBuckets) {
-		if (!buckets.includes(name)) undeployed.push(`bucket:${name}`);
-	}
-	const deployedBucket = declaredBuckets.some((name) =>
-		buckets.includes(name),
-	);
-	const withholdStorage =
-		!deployedBucket &&
-		buckets.length > 0 &&
-		ctx.secretServices?.includes("object-storage") === false;
-	if (
-		withholdStorage ||
-		(!deployedBucket &&
-			ctx.refreshServices !== "all" &&
-			!ctx.refreshServices?.includes("object-storage"))
-	) {
-		delete config.buckets;
-	}
-	if (policy.branch) config.branch = policy.branch;
-	// Declared functions add invocation scope when a fallback credential is needed.
-	const functions = authoredFunctions(policy);
-	if (functions) config.functions = functions;
-	const resolved = extra.includes("ai-gateway")
-		? await resolveWithImpliedGateway(config, ctx, {
-				projectId,
-				branchId,
-			})
-		: await fetchAndProject(config, ctx);
-	return {
-		...resolved,
-		...(!deployedBucket && config.buckets ? { implicitStorage: true } : {}),
-		...(undeployed.length ? { undeployed } : {}),
-		...(withholdStorage ? { withheld: ["object-storage"] } : {}),
-		...(extra.includes("object-storage") && buckets.length === 0
-			? {
-					noBuckets: bucketsUnavailable
-						? { failed: bucketsUnavailable }
-						: {},
-				}
-			: {}),
-	};
-};
-
-const readServiceConfig = async (
-	ctx: DevEnvContext,
-	directServices: readonly NeonService[],
-	envKeys: readonly EnvPullKey[],
-	declared: readonly NeonService[] = [],
-) => {
 	const { projectId, branchId } = ctx;
 	if (!projectId || !branchId) {
 		throw new MissingBranchContextError(
@@ -882,15 +688,13 @@ const readServiceConfig = async (
 	const has = (service: (typeof ENV_PULL_SERVICES)[number]): boolean =>
 		services.includes(service);
 	const optional = ctx.optionalServices ?? [];
-	let bucketsUnavailable: PulledBranchConfig["bucketsUnavailable"];
 	const read = <T>(
 		service: NeonService,
 		load: () => Promise<T>,
 		absent: T,
-		onUnavailable?: (error: PlatformError) => void,
 	): Promise<T> =>
 		optional.includes(service)
-			? absentWhenUnavailable(load, absent, onUnavailable)
+			? absentWhenUnavailable(load, absent)
 			: load();
 	const checkAiGateway =
 		has("ai-gateway") &&
@@ -919,19 +723,6 @@ const readServiceConfig = async (
 						"object-storage",
 						() => api.listBranchBuckets(projectId, branchId),
 						[],
-						({ details: { status, neonMessage, requestId } }) => {
-							bucketsUnavailable = {
-								...(typeof status === "number"
-									? { status }
-									: {}),
-								...(typeof neonMessage === "string"
-									? { neonMessage }
-									: {}),
-								...(typeof requestId === "string"
-									? { requestId }
-									: {}),
-							};
-						},
 					)
 				: null,
 			checkAiGateway
@@ -945,24 +736,25 @@ const readServiceConfig = async (
 		{
 			authEnabled: auth !== null,
 			dataApiEnabled,
-			realtimeEnabled: realtime?.enabled ?? false,
+			realtimeEnabled:
+				realtime === null
+					? false
+					: realtime.enabled || realtime.pending,
 			buckets: buckets ?? [],
 			// A token selection validates availability while minting. The read-only check is
 			// needed only when the base URL was selected on its own.
 			aiGatewayAvailable: aiGatewayAvailable ?? true,
 		},
-		// Missing declarations get a deploy hint. Failed reads of declared services
-		// propagate because we cannot tell whether they need deploying.
-		{ directServices, envKeys, optional: [...optional, ...declared] },
+		{ directServices, envKeys, optional },
 	);
-	return {
-		config,
-		skipped,
-		selectedKeys,
-		projectId,
-		branchId,
-		bucketsUnavailable,
-	};
+	// A selection resolves part of the branch, so it must not revoke: the credential its
+	// persisted secrets name may also back a service it is not resolving. See
+	// `fetchEnvReusingSecrets`'s `revokeSuperseded`.
+	const resolved = await fetchAndProject(config, ctx, {
+		keys: selectedKeys,
+		revokeSuperseded: false,
+	});
+	return skipped.length > 0 ? { ...resolved, skipped } : resolved;
 };
 
 /**
@@ -972,7 +764,6 @@ const readServiceConfig = async (
 const absentWhenUnavailable = async <T>(
 	load: () => Promise<T>,
 	absent: T,
-	onUnavailable?: (error: PlatformError) => void,
 ): Promise<T> => {
 	try {
 		return await load();
@@ -983,7 +774,6 @@ const absentWhenUnavailable = async <T>(
 				(error.code === ErrorCode.NotFound &&
 					error.details.status === 404))
 		) {
-			onUnavailable?.(error);
 			return absent;
 		}
 		throw error;
@@ -1247,13 +1037,16 @@ export const resolveDevEnv = async (
 };
 
 /**
- * Functions and triggers are omitted because `plan` treats undeployed ones as resources to
- * create, and local env does not depend on whether either is deployed.
+ * Functions, triggers, and search are omitted because `plan` treats undeployed ones as
+ * resources to create, and local env does not depend on whether any is deployed. Reading
+ * search state would also wake the branch's compute. Realtime's allowed origins don't affect
+ * the env either.
  */
-const withoutFunctionsAndTriggers = (config: Config): Config => {
-	const next: Config = { ...config };
+const withoutEnvIndependentResources = (config: Config): Config => {
+	const next: Config = { ...withoutOriginsFunction(config) };
 	if (next.functions !== undefined) delete next.functions;
 	if (next.triggers !== undefined) delete next.triggers;
+	if (next.search !== undefined) delete next.search;
 	if (next.preview?.functions) {
 		const previewWithoutFunctions = { ...next.preview };
 		delete previewWithoutFunctions.functions;
@@ -1316,7 +1109,7 @@ const deployedDeclaredServices = (
  * A planned change that provisions a branch-level resource the branch lacks: a
  * `create` on a service (Neon Auth, Data API, Realtime, a bucket). Branch setting
  * drift (`update`) and `noop`s are ignored — they don't block local dev — and
- * functions are excluded (see {@link withoutFunctionsAndTriggers}).
+ * functions are excluded (see {@link withoutEnvIndependentResources}).
  */
 const isMissingResource = (change: AppliedChange): boolean =>
 	change.kind === "service" &&
@@ -1337,13 +1130,10 @@ const fetchAndProject = async (
 		branch: ctx.branchId as string,
 		...apiOptions(ctx),
 		...(ctx.env ? { env: ctx.env } : {}),
-		...(ctx.requireAuthMatch ? { requireAuthMatch: true } : {}),
-		...(ctx.realtimePoll ? { realtimePoll: ctx.realtimePoll } : {}),
 		...(ctx.roleName ? { roleName: ctx.roleName } : {}),
+		...(ctx.databaseName ? { databaseName: ctx.databaseName } : {}),
 		...(opts.keys ? { keys: opts.keys } : {}),
-		...(ctx.partialTargets || opts.revokeSuperseded === false
-			? { revokeSuperseded: false }
-			: {}),
+		...(opts.revokeSuperseded === false ? { revokeSuperseded: false } : {}),
 		...(opts.resolvedBranch ? { resolvedBranch: opts.resolvedBranch } : {}),
 		// Deployed functions get NEON_FUNCTION_HOST_SUFFIX whether or not neon.ts declares
 		// any, so local env carries it too.

@@ -39,7 +39,7 @@ jobs:
               uses: ./.github/actions/affected
               with:
                   workflow: .github/workflows/dist-typecheck.yml
-            # Every published package that ships types, keyed by workspace name. Optional flags:
+            # Every package that ships types and is, or will be, published, keyed by workspace name. Optional flags:
             #   skipConsumerCompile: skip the consumer compile (attw still runs).
             #     @neon/auth: better-auth's own published .d.ts files do not survive a
             #     skipLibCheck:false compile, and Next ships no exports map, so `next/server`
@@ -49,6 +49,13 @@ jobs:
             #     better-auth's own .d.ts files (bun:sqlite, node:sqlite, organization
             #     routes) and `next/server`, which do not compile under skipLibCheck:false.
             #     See issue #765.
+            #     @neon/realtime-drizzle: native subset builder types expose Drizzle
+            #     0.45.2's invalid published declarations (also reproducible with a
+            #     bare pg-core import). Dedicated checks below compile the backend
+            #     with skipLibCheck and retain the strict browser-only check.
+            #     TODO: Once a supported Drizzle release fixes these declarations,
+            #     upgrade and remove skipConsumerCompile and the dedicated backend
+            #     --skip-lib-check invocation after the strict consumer check passes.
             #   namedExports: pass --named-exports to the consumer compile.
             - id: matrix
               env:
@@ -72,12 +79,14 @@ jobs:
                       {"name": "@neon/realtime", "dir": "realtime"},
                       {"name": "@neon/realtime-react", "dir": "realtime-react"},
                       {"name": "@neon/realtime-tanstack", "dir": "realtime-tanstack"},
-                      {"name": "@neon/realtime-drizzle", "dir": "realtime-drizzle"},
+                      {"name": "@neon/realtime-drizzle", "dir": "realtime-drizzle", "skipConsumerCompile": true},
                       {"name": "@neon/realtime-kysely", "dir": "realtime-kysely"},
                       {"name": "@neon/auth", "dir": "auth", "skipConsumerCompile": true},
                       {"name": "@neon/postgrest-js", "dir": "postgrest-js"},
                       {"name": "@neon/neon-js", "dir": "neon-js", "skipConsumerCompile": true},
-                      {"name": "@neon/oauth", "dir": "oauth", "namedExports": true}
+                      {"name": "@neon/oauth", "dir": "oauth", "namedExports": true},
+                      {"name": "@neon/vite", "dir": "vite"},
+                      {"name": "@neon/verify", "dir": "verify"}
                   ]
                   JSON
                   )
@@ -149,3 +158,9 @@ jobs:
             - name: Compile declarations as a consumer
               if: ${{ !matrix.skipConsumerCompile }}
               run: pnpm exec node scripts/check-dist-types.mjs packages/${{ matrix.dir }} ${{ matrix.namedExports && '--named-exports' || '' }}
+
+            - name: Compile native Drizzle and browser declarations as consumers
+              if: ${{ matrix.name == '@neon/realtime-drizzle' }}
+              run: |
+                  pnpm exec node scripts/check-dist-types.mjs packages/realtime-drizzle --subpath=. --skip-lib-check --named-exports
+                  pnpm exec node scripts/check-dist-types.mjs packages/realtime-drizzle --subpath=./client --named-exports

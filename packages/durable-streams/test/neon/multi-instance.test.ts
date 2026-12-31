@@ -156,6 +156,16 @@ async function script(path: string) {
 		);
 	}
 }
+/** Every process of a deployment that has answered a request, by its ID. */
+const processes = new Set<string>();
+const processOf = (response: Response) =>
+	response.headers.get("x-fixture-process") ?? "";
+async function send(url: URL, init: RequestInit): Promise<Response> {
+	const response = await fetch(url, init);
+	const id = processOf(response);
+	if (id) processes.add(id);
+	return response;
+}
 async function deploy(kind: Runtime["kind"], slot: number): Promise<Runtime> {
 	const artifact = prepared.artifacts[kind];
 	let compiled = bundles.get(kind);
@@ -253,7 +263,7 @@ async function deploy(kind: Runtime["kind"], slot: number): Promise<Runtime> {
 		}
 		if (runtime) {
 			try {
-				const response = await fetch(new URL("_health", runtime.url), {
+				const response = await send(new URL("_health", runtime.url), {
 					headers: { "x-ds-admin-key": adminKey },
 					signal: AbortSignal.timeout(10_000),
 				});
@@ -292,7 +302,7 @@ const request = (
 	headers: Record<string, string> = {},
 	signal?: AbortSignal,
 ) =>
-	fetch(new URL(`v1/stream/${path}`, runtime.url), {
+	send(new URL(`v1/stream/${path}`, runtime.url), {
 		method,
 		headers: {
 			Authorization: `Bearer ${userA}`,
@@ -303,7 +313,7 @@ const request = (
 		signal: signal ?? AbortSignal.timeout(20_000),
 	});
 async function maintain(runtime: Runtime) {
-	const response = await fetch(new URL("_maintain", runtime.url), {
+	const response = await send(new URL("_maintain", runtime.url), {
 		method: "POST",
 		headers: { "x-ds-admin-key": adminKey },
 		signal: AbortSignal.timeout(30_000),
@@ -884,6 +894,7 @@ qualify(
 	async () => {
 		await Promise.all([maintain(peer), maintain(current)]);
 		const identity = await inspectInstallation(pool, { schema });
+		const before = new Set(processes);
 		const recovery = await beginRecovery(pool, {
 			schema,
 			operationId: randomUUID(),
@@ -908,11 +919,19 @@ qualify(
 			).complete
 		) {}
 		await finishRecovery(pool, { schema, token: recovery.token });
-		for (const runtime of [peer, current])
-			expect(
-				(await request(runtime, "producer", "POST", "still fenced;"))
-					.status,
-			).toBe(503);
+		// A process that first reads the installation after `beginRecovery` knows the new epoch and
+		// serves. Neon can replace a process at any time, so ask which one answered.
+		for (const runtime of [peer, current]) {
+			const responses = await Promise.all(
+				Array.from({ length: 4 }, () =>
+					request(runtime, "fence", "PUT"),
+				),
+			);
+			for (const response of responses)
+				if (before.has(processOf(response)))
+					expect(response.status).toBe(503);
+				else expect([200, 201]).toContain(response.status);
+		}
 		const freshCurrent = await deploy("current", 2),
 			freshPeer = await deploy("current", 3);
 		for (const runtime of [freshCurrent, freshPeer])

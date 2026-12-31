@@ -747,7 +747,7 @@ describe("organization spending-limit CLI", () => {
 		expect(requests.map((req) => req.method)).toEqual(["POST"]);
 	});
 
-	it("retries disable with replacement stored OAuth credentials following a 401", async () => {
+	it("retries disable with replacement stored OAuth credentials when the token is rejected twice", async () => {
 		await writeFile(
 			join(configDir, "credentials.json"),
 			JSON.stringify({
@@ -759,7 +759,7 @@ describe("organization spending-limit CLI", () => {
 		errorStatus = 401;
 		error = { code: "UNAUTHORIZED", message: "Unauthorized" };
 		replaceRejectedToken = true;
-		failuresRemaining = 1;
+		failuresRemaining = 2;
 		const result = await runCli(
 			[
 				"org",
@@ -777,6 +777,7 @@ describe("organization spending-limit CLI", () => {
 		expect(
 			requests.map((req) => [req.method, req.authorization, req.rawBody]),
 		).toEqual([
+			["POST", "Bearer rejected-access-token", ""],
 			["POST", "Bearer rejected-access-token", ""],
 			["POST", "Bearer replacement-access-token", ""],
 		]);
@@ -987,7 +988,7 @@ describe("organization spending-limit CLI", () => {
 		expect(requests.every((req) => req.method === "PUT")).toBe(true);
 	});
 
-	it("prints the spending limit code and Billing guidance for an existing blocked command and exits without retry", async () => {
+	it("prints the API's spending limit code and message and exits without retry", async () => {
 		error = {
 			code: "SPENDING_LIMIT_EXCEEDED",
 			message: "This organization has reached its spending limit",
@@ -1001,9 +1002,9 @@ describe("organization spending-limit CLI", () => {
 			"org-test",
 		]);
 		expect(result.code).toBe(1);
-		expect(result.stderr).toContain(error.code);
-		expect(result.stderr).toContain(error.message);
-		expect(result.stderr).toContain("Organization Billing");
+		expect(result.stderr.trim()).toBe(
+			`ERROR: ${error.code}: ${error.message}`,
+		);
 		expect(requests).toHaveLength(1);
 	});
 });

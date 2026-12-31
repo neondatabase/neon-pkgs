@@ -1,4 +1,5 @@
 import { normalizeBetterAuthError } from "@/core/better-auth-helpers";
+import { fetchLinkResult } from "@/core/link-result";
 import { validateSessionData } from "@/server/session/validator";
 import { parseCookieValue, parseSetCookies } from "@/server/utils/cookies";
 import { injectClientInfo } from "@/utils/client-info";
@@ -191,7 +192,7 @@ export function createAuthServer(config: NeonAuthServerConfig): NeonAuthServer {
 
 		let response: Response;
 		try {
-			response = await fetch(url.toString(), {
+			response = await fetchLinkResult(url.toString(), {
 				method,
 				headers: injectClientInfo(headers),
 				body: requestBody,

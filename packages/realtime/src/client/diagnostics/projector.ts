@@ -35,6 +35,7 @@ export const SILENT_SUBSCRIPTION_EVENTS: SubscriptionEventSink = Object.freeze({
 	admitted: noop,
 	retryScheduled: noop,
 	renewalStarted: noop,
+	resubscribedBeforeExpiry: noop,
 	renewalFailed: noop,
 	renewed: noop,
 	unsubscribed: noop,
@@ -229,6 +230,8 @@ function createSubscriptionEventSink(
 			renewalPending = true;
 			emit("subscription_renewal_started", metadata);
 		},
+		resubscribedBeforeExpiry: () =>
+			emit("subscription_resubscribed_before_expiry", metadata),
 		renewalFailed: (error) => {
 			renewalPending = false;
 			emit("subscription_renewal_failed", { ...metadata, error });

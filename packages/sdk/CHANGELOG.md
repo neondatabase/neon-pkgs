@@ -1,5 +1,45 @@
 # @neon/sdk
 
+## 8.1.0
+
+### Minor Changes
+
+- 26bce2e: `aiGatewayErrorMessage` from `@neon/sdk/ai-gateway` explains billing-country denials and points unknown model IDs to the branch catalog.
+
+### Patch Changes
+
+- b10bdf0: When a project has no room for another root branch, creating a schema-only branch or restoring a snapshot now fails with a message that says which branches count toward the limit and how to make room. Before, it said only `root branches limit exceeded`. The `branches.delete` tool no longer says that root branches can't be deleted.
+
+## 8.0.2
+
+### Patch Changes
+
+- 6163211: `createNeonClient` with an OAuth access token sends a request answered 401 once more after a second, because the Neon API can reject a valid token for a moment. API keys (`napi_…`) and `retries: 0` still get the 401 at once.
+
+## 8.0.1
+
+### Patch Changes
+
+- aaedecf: Document when `neon.functions.customDomains.register` requires an organization-owned project and how to verify the hostname with a DNS TXT record.
+
+## 8.0.0
+
+### Major Changes
+
+- cccecff: Add `step` to Loki range queries in `neon.logs.loki.queryRange({ step })` and the `logs.loki.queryRange` tool. `LokiQueryRangeResponse.data` is now a union of `streams` and `matrix` results, with histogram series typed as `LokiMetricSeries`; check `data.resultType` (`result.data.data.resultType` for tool results) before reading `stream` or `metric` labels.
+
+## 7.25.0
+
+### Minor Changes
+
+- aabbf16: Set `concurrency` in `neon.functions.deploy()` to limit WebSocket connections per instance on supported projects. Deployment results expose the configured limit, and `OperationAction` includes the steps of a Postgres version upgrade.
+
+## 7.24.1
+
+### Patch Changes
+
+- bee0bd2: Clarify current log query and discovery choices in the SDK documentation and generated API comments.
+
 ## 7.24.0
 
 ### Minor Changes

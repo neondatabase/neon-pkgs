@@ -1,8 +1,8 @@
 import {
+	type NeonAuthConfig as AuthClientConfig,
 	createInternalNeonAuth,
 	getAdapterName,
 	type NeonAuthAdapter,
-	type NeonAuthConfig,
 } from "@neon/auth";
 import type { BetterAuthReactAdapterInstance } from "@neon/auth/react/adapters";
 import {
@@ -24,6 +24,17 @@ import {
 	NeonClient,
 	type NeonClientConstructorOptions,
 } from "./neon-client";
+
+/** The `auth` options of createClient that do not depend on the URL */
+export interface NeonAuthConfig<T extends NeonAuthAdapter>
+	extends AuthClientConfig<T> {
+	/**
+	 * When true, automatically uses an anonymous token when no user session exists.
+	 * This enables RLS-based data access for users with the anonymous role.
+	 * @default false
+	 */
+	allowAnonymous?: boolean;
+}
 
 /**
  * Auth configuration for createClient

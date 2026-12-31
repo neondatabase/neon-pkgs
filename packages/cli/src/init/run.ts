@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import { selectProfileName } from "../_shared/profiles.js";
 import {
 	type CommandAgentSetup,
@@ -33,6 +33,7 @@ import {
 	neonConfigFilename,
 	readContextFile,
 } from "../context.js";
+import { experimentalEnabled, getCliAgent } from "../env.js";
 import { log } from "../log.js";
 import { type AgentType, getAgentDisplayName } from "../mcp/agents.js";
 import { CannotMintApiKeyError } from "../mcp/mint.js";
@@ -66,6 +67,10 @@ import {
 	resolveInitConfigApi,
 	signInBeforeLink,
 } from "./auth.js";
+import {
+	type BootstrapTemplate,
+	findExperimentalTemplate,
+} from "./bootstrap.js";
 import { InitCancelled, raceSigint, restoreCursor } from "./cancelled.js";
 import {
 	configPlanFromResolution,
@@ -95,6 +100,7 @@ import {
 	claimableNext,
 	claimableThenServicesNext,
 	configInitNext,
+	createAppNext,
 	envPullFailedNext,
 	existingConfigNext,
 	expiredSessionWarning,
@@ -133,6 +139,12 @@ import {
 	recordInitExit,
 } from "./funnel.js";
 import {
+	forgetInitFiles,
+	holdsOnlyInitFiles,
+	INIT_STEP_FILES,
+	InitFileRecorder,
+} from "./init_files.js";
+import {
 	type InitLinkInputs,
 	type InitLinkProps,
 	type RunLink,
@@ -169,6 +181,7 @@ import {
 } from "./tooling.js";
 import {
 	pickAgentSetupInteractively,
+	pickCreateAppInteractively,
 	pickInitAgentsInteractively,
 	pickInitConfigInteractively,
 	pickInitMcpAuthInteractively,
@@ -281,6 +294,7 @@ const deferredLinkCommands = (
 	login: string;
 	link: string;
 	claimCreate: string;
+	createApp: string;
 	envPull: string;
 	saveKey: string;
 } => {
@@ -314,6 +328,10 @@ const deferredLinkCommands = (
 			["--region-id", inputs.regionId],
 			...context,
 			session[1],
+		]),
+		createApp: commandLine("bootstrap . --template app", [
+			...context,
+			...session,
 		]),
 		envPull: commandLine("env pull", [...context, ...session]),
 		// `--api-key -` refuses a terminal on stdin, so the key is piped in.
@@ -591,6 +609,38 @@ const defaultCreateClaimable: InitClaimFn = async (input) => {
 	});
 };
 
+/** Answers to questions only the in-place setup asks, so the choice is already made. */
+const hasInPlaceSetupFlags = (props: InitProps): boolean =>
+	props.skill !== undefined ||
+	hasInitMcpFlags(props) ||
+	props.claimable === true ||
+	props.config !== undefined ||
+	props.services !== undefined ||
+	props.packageManager !== undefined;
+
+/** `neon bootstrap . --template app` with the account and link flags init was given. */
+const createApp = async (
+	props: InitProps,
+	cwd: string,
+	linkInputs: InitLinkInputs,
+	selectedTemplate: BootstrapTemplate,
+) => {
+	const { handler } = await import("../commands/bootstrap.js");
+	return handler({
+		...props,
+		selectedTemplate,
+		directory: cwd,
+		template: "app",
+		force: false,
+		default: false,
+		listTemplates: false,
+		git: true,
+		link: props.link !== false,
+		linkInputs,
+		printBanner: false,
+	});
+};
+
 export const runInit = async (props: InitProps): Promise<void> => {
 	if (props.output === "json" || props.output === "yaml") {
 		throw new Error(
@@ -665,6 +715,22 @@ export const runInit = async (props: InitProps): Promise<void> => {
 	let step: InitFunnelErrorStep = "setup";
 	// Agent setup failures deferred so far, for an exit that never reaches a summary.
 	let deferredFailureNext = (): string[] => [];
+	// Set when the directory holds nothing but init's own files.
+	let recorder: InitFileRecorder | undefined;
+	const recording = <T>(
+		step: keyof typeof INIT_STEP_FILES,
+		work: () => Promise<T>,
+	): Promise<T> => {
+		const customContext = relative(cwd, contextFile);
+		return recorder
+			? recorder.during(
+					(path) =>
+						INIT_STEP_FILES[step](path) ||
+						(step === "link" && path === customContext),
+					work,
+				)
+			: work();
+	};
 
 	try {
 		const detectOpts = {
@@ -703,6 +769,41 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		}
 		if (detection.expiredSession !== null) {
 			log.warning(expiredSessionWarning(detection.expiredSession));
+		}
+
+		if (experimentalEnabled()) {
+			if (detection.emptyDirectory) forgetInitFiles(configDir, cwd);
+			if (
+				detection.emptyDirectory ||
+				holdsOnlyInitFiles(configDir, cwd)
+			) {
+				recorder = new InitFileRecorder(configDir, cwd);
+			}
+		}
+		let appTemplate = recorder
+			? await findExperimentalTemplate("app")
+			: undefined;
+		if (
+			appTemplate &&
+			detection.emptyDirectory &&
+			detection.interactive &&
+			getCliAgent(process.env) === undefined &&
+			!hasInPlaceSetupFlags(props)
+		) {
+			if (await pickCreateAppInteractively()) {
+				recorder = undefined;
+				const result = await createApp(
+					props,
+					cwd,
+					linkInputs,
+					appTemplate,
+				);
+				funnel.link = result?.linked ? "linked" : "skipped";
+				outcome = "success";
+				recordCommandSuccessExtras({ init_kind: "empty-template" });
+				return;
+			}
+			appTemplate = undefined;
 		}
 
 		const skipAgents = props.agentSetup === false;
@@ -1157,14 +1258,16 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			for (const toolingStep of steps) {
 				let completed: ToolingStep["kind"][];
 				try {
-					completed = await runToolingSteps([toolingStep], {
-						cwd,
-						output: props.output,
-						auth,
-						operations: props.operations,
-						narrate: "human",
-						mcpOauthFallback: !mcpAuthChosen,
-					});
+					completed = await recording("tooling", () =>
+						runToolingSteps([toolingStep], {
+							cwd,
+							output: props.output,
+							auth,
+							operations: props.operations,
+							narrate: "human",
+							mcpOauthFallback: !mcpAuthChosen,
+						}),
+					);
 				} catch (error) {
 					if (error instanceof InitCancelled) {
 						throw error;
@@ -1314,22 +1417,24 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			step = "claimable";
 			printInitProgress(PROGRESS.claim);
 			const createClaim = props.createClaimable ?? defaultCreateClaimable;
-			await createClaim({
-				cwd,
-				configDir,
-				contextFile,
-				output: props.output,
-				apiKey: props.apiKey,
-				...(props.profile !== undefined
-					? { profile: props.profile }
-					: {}),
-				...(props.regionId !== undefined
-					? { regionId: props.regionId }
-					: {}),
-				...(props.projectName !== undefined
-					? { projectName: props.projectName }
-					: {}),
-			});
+			await recording("link", () =>
+				createClaim({
+					cwd,
+					configDir,
+					contextFile,
+					output: props.output,
+					apiKey: props.apiKey,
+					...(props.profile !== undefined
+						? { profile: props.profile }
+						: {}),
+					...(props.regionId !== undefined
+						? { regionId: props.regionId }
+						: {}),
+					...(props.projectName !== undefined
+						? { projectName: props.projectName }
+						: {}),
+				}),
+			);
 			funnel.link = "claimable";
 			const stored = readLinkedClaimableCredentials(
 				configDir,
@@ -1362,7 +1467,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 						: PROGRESS.auth,
 				);
 				const linkProject = props.linkProject ?? runAuthenticatedLink;
-				const linkResult = await linkProject(linkProps);
+				const linkResult = await recording("link", () =>
+					linkProject(linkProps),
+				);
 				linkedExisting = linkResult?.created === false;
 				funnel.link = "linked";
 			}
@@ -1380,7 +1487,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			linkInputs.regionId === undefined;
 		if (pinnedOffline) {
 			step = "link";
-			await runLink({ ...linkProps, checks: false, envPull: false });
+			await recording("link", () =>
+				runLink({ ...linkProps, checks: false, envPull: false }),
+			);
 			funnel.link = "linked";
 		}
 
@@ -1568,24 +1677,26 @@ export const runInit = async (props: InitProps): Promise<void> => {
 					? contextBranch(readableProject)
 					: undefined;
 			try {
-				await (props.initConfig ?? defaultInitConfig)({
-					cwd,
-					install: true,
-					packageManager: pm,
-					...(planned !== undefined ? { services: planned } : {}),
-					...(seedFromBranch ? { fromBranch: true } : {}),
-					...(typeof readableProject?.projectId === "string"
-						? {
-								project: {
-									projectId: readableProject.projectId,
-									...(readableBranch !== undefined
-										? { branch: readableBranch }
-										: {}),
-									auth,
-								},
-							}
-						: {}),
-				});
+				await recording("config", () =>
+					(props.initConfig ?? defaultInitConfig)({
+						cwd,
+						install: true,
+						packageManager: pm,
+						...(planned !== undefined ? { services: planned } : {}),
+						...(seedFromBranch ? { fromBranch: true } : {}),
+						...(typeof readableProject?.projectId === "string"
+							? {
+									project: {
+										projectId: readableProject.projectId,
+										...(readableBranch !== undefined
+											? { branch: readableBranch }
+											: {}),
+										auth,
+									},
+								}
+							: {}),
+					}),
+				);
 			} catch (error) {
 				if (error instanceof ConfigInstallFailed) {
 					const failed = installFailedNext(
@@ -1645,8 +1756,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		if (envPullPlan.kind !== "skip") {
 			step = "env_pull";
 			try {
+				const { projectId } = context;
 				if (
-					typeof context.projectId !== "string" ||
+					typeof projectId !== "string" ||
 					typeof branch !== "string"
 				) {
 					throw new Error(
@@ -1654,22 +1766,24 @@ export const runInit = async (props: InitProps): Promise<void> => {
 					);
 				}
 				printInitProgress(PROGRESS.env);
-				await raceSigint(
-					(props.envPull ?? defaultPullInitEnv)({
-						...auth,
-						output: props.output,
-						cwd,
-						projectId: context.projectId,
-						branch,
-						...(envPullPlan.kind === "services"
-							? {
-									services: envPullPlan.services,
-									envKeys: envPullPlan.envKeys,
-									optionalServices:
-										envPullPlan.optionalServices,
-								}
-							: {}),
-					}),
+				await recording("link", () =>
+					raceSigint(
+						(props.envPull ?? defaultPullInitEnv)({
+							...auth,
+							output: props.output,
+							cwd,
+							projectId,
+							branch,
+							...(envPullPlan.kind === "services"
+								? {
+										services: envPullPlan.services,
+										envKeys: envPullPlan.envKeys,
+										optionalServices:
+											envPullPlan.optionalServices,
+									}
+								: {}),
+						}),
+					),
 				);
 			} catch (error) {
 				// A SIGINT during the pull raced in as InitCancelled (see raceSigint): let it
@@ -1804,6 +1918,13 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			}
 			next.push(...configInitNext());
 		}
+		// First, because linking or claiming before it adds files bootstrap would stop at.
+		if (appTemplate && recorder?.save()) {
+			next.unshift(
+				...createAppNext(commands.createApp),
+				...(next.length > 0 ? [""] : []),
+			);
+		}
 
 		outcome =
 			pending && !pendingUnauthed && noLink
@@ -1902,6 +2023,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		}
 		throw error;
 	} finally {
+		recorder?.save();
 		finishInitFunnel(funnel, outcome, analytics);
 	}
 };

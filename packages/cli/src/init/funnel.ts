@@ -6,8 +6,8 @@ import { AuthRefreshError } from "../auth.js";
 import {
 	DetailedError,
 	type ErrorCode,
+	errorCodeOf,
 	isNetworkError,
-	matchErrorCode,
 } from "../errors.js";
 import type { AgentType } from "../mcp/agents.js";
 import type { NeonService } from "../neon_services.js";
@@ -201,7 +201,7 @@ export const initErrorCode = (error: unknown): ErrorCode => {
 		}
 		return "API_ERROR";
 	}
-	return matchErrorCode(error instanceof Error ? error.message : undefined);
+	return error instanceof Error ? errorCodeOf(error) : "UNKNOWN_ERROR";
 };
 
 export const initErrorMessage = (error: unknown): string => {

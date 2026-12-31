@@ -528,6 +528,11 @@ describe("neon init -y with a stored credential it cannot read", () => {
 		writeFileSync(join(browserPath, "npx"), "#!/bin/sh\nexit 0\n", {
 			mode: 0o755,
 		});
+		writeFileSync(
+			join(browserPath, "npm"),
+			"#!/bin/sh\nprintf 'npm-version=10.9.4\\noffline=false\\nbefore=null\\nmin-release-age=null\\n'\n",
+			{ mode: 0o755 },
+		);
 		const result = await untilExit(
 			forkCli(
 				[

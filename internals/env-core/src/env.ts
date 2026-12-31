@@ -17,7 +17,6 @@ import {
 	deriveCredentialScopes,
 	ErrorCode,
 	type NeonApi,
-	type NeonAuthSnapshot,
 	type NeonBranchSnapshot,
 	type NeonBranchStorageSnapshot,
 	type NeonCredentialMeta,
@@ -30,6 +29,7 @@ import {
 	type ResolvedPreviewConfig,
 	resolveConfig,
 } from "@neon/config/v1";
+import { withoutOriginsFunction } from "./realtime-origins.js";
 import { defaultConnectionRole, NEON_DEFAULT_OWNER_ROLE } from "./roles.js";
 
 /**
@@ -168,7 +168,10 @@ export interface NeonDataApiEnv {
 
 /** Connection values for a branch with Realtime enabled. */
 export interface NeonRealtimeEnv {
-	/** WebSocket endpoint passed to `createRealtimeClient`. */
+	/**
+	 * Realtime endpoint passed to `createRealtimeClient`: the `https://` URL the Neon API
+	 * returns, the same value Neon Functions get as `NEON_REALTIME_URL`.
+	 */
 	url: string;
 	/** Server-only key passed to `createRealtime`. Never expose it to browser code. */
 	secret: string;
@@ -724,44 +727,7 @@ function requiredValue<T>(value: T | null, description: string): T {
 	return value;
 }
 
-export type RealtimePoll = { deadline: number; intervalMs: number };
-
-export function realtimePoll(
-	timeoutMs = 60_000,
-	intervalMs = 1_000,
-): RealtimePoll {
-	return { deadline: Date.now() + timeoutMs, intervalMs };
-}
-
-async function waitForRealtime({
-	deadline,
-	intervalMs,
-}: RealtimePoll): Promise<void> {
-	const remaining = deadline - Date.now();
-	if (remaining > 0) {
-		await new Promise((resolve) =>
-			setTimeout(resolve, Math.min(intervalMs, remaining)),
-		);
-	}
-	if (Date.now() >= deadline) {
-		throw new PlatformError(
-			ErrorCode.ServerError,
-			"Timed out waiting for Realtime provisioning or secret rotation. Check the branch's Realtime status and retry the env pull.",
-		);
-	}
-}
-
-export async function settledRealtime(
-	read: () => Promise<NeonRealtimeSnapshot>,
-	poll = realtimePoll(),
-): Promise<NeonRealtimeSnapshot> {
-	let snapshot = await read();
-	while (snapshot.pending) {
-		await waitForRealtime(poll);
-		snapshot = await read();
-	}
-	return snapshot;
-}
+const REALTIME_POLL_INTERVAL_MS = 1_000;
 
 /**
  * Wait for asynchronous Realtime provisioning/rotation before reading its secret. The
@@ -774,7 +740,6 @@ async function resolveRealtimeEnv(args: {
 	branch: NeonBranchSnapshot;
 	wantsUrl: boolean;
 	wantsSecret: boolean;
-	poll: RealtimePoll;
 }): Promise<Partial<NeonRealtimeEnv>> {
 	const getRealtime = args.api.getProjectBranchRealtime;
 	if (!getRealtime) {
@@ -785,58 +750,66 @@ async function resolveRealtimeEnv(args: {
 	}
 	const getSecret = args.api.getProjectBranchRealtimeSecret;
 
-	while (true) {
-		const snapshot = await settledRealtime(
-			() => getRealtime.call(args.api, args.projectId, args.branch.id),
-			args.poll,
+	let resolvedEnv: Partial<NeonRealtimeEnv> | undefined;
+	while (resolvedEnv === undefined) {
+		const snapshot: NeonRealtimeSnapshot = await getRealtime.call(
+			args.api,
+			args.projectId,
+			args.branch.id,
 		);
-		if (!snapshot.enabled) {
-			throw new PlatformError(
-				ErrorCode.NotFound,
-				[
-					`fetchEnv: branch policy enables realtime but Realtime is disabled on branch ${args.branch.name} (${args.branch.id}).`,
-					"Enable it via `apply(config, { projectId, branchId })` (or `npx neon deploy`) and re-run fetchEnv. Or set realtime to false or omit it.",
-				].join(" "),
-				{
-					details: {
-						projectId: args.projectId,
-						branchId: args.branch.id,
-					},
-				},
-			);
-		}
-
-		let secret: NeonRealtimeSecret | undefined;
-		if (args.wantsSecret) {
-			if (!getSecret) {
+		if (!snapshot.pending) {
+			if (!snapshot.enabled) {
 				throw new PlatformError(
-					ErrorCode.FeatureUnavailable,
-					"fetchEnv cannot resolve NEON_REALTIME_SECRET: this NeonApi adapter does not implement getProjectBranchRealtimeSecret.",
+					ErrorCode.NotFound,
+					[
+						`fetchEnv: branch policy enables realtime but Realtime is disabled on branch ${args.branch.name} (${args.branch.id}).`,
+						"Enable it via `apply(config, { projectId, branchId })` (or `npx neon deploy`) and re-run fetchEnv. Or set realtime to false or omit it.",
+					].join(" "),
+					{
+						details: {
+							projectId: args.projectId,
+							branchId: args.branch.id,
+						},
+					},
 				);
 			}
-			secret = await getSecret.call(
-				args.api,
-				args.projectId,
-				args.branch.id,
-			);
-		}
-		if (!secret?.pending) {
-			return {
-				...(args.wantsUrl
-					? {
-							url: realtimeWebSocketUrl(
-								requiredRealtimeInvocationUrl(
+
+			let secret: NeonRealtimeSecret | undefined;
+			if (args.wantsSecret) {
+				if (!getSecret) {
+					throw new PlatformError(
+						ErrorCode.FeatureUnavailable,
+						"fetchEnv cannot resolve NEON_REALTIME_SECRET: this NeonApi adapter does not implement getProjectBranchRealtimeSecret.",
+					);
+				}
+				secret = await getSecret.call(
+					args.api,
+					args.projectId,
+					args.branch.id,
+				);
+			}
+			if (!secret?.pending) {
+				resolvedEnv = {
+					...(args.wantsUrl
+						? {
+								url: requiredRealtimeInvocationUrl(
 									snapshot,
 									args.branch,
 								),
-							),
-						}
-					: {}),
-				...(secret ? { secret: secret.secret } : {}),
-			};
+							}
+						: {}),
+					...(secret ? { secret: secret.secret } : {}),
+				};
+			}
 		}
-		await waitForRealtime(args.poll);
+
+		if (resolvedEnv === undefined) {
+			await new Promise((resolve) =>
+				setTimeout(resolve, REALTIME_POLL_INTERVAL_MS),
+			);
+		}
 	}
+	return resolvedEnv;
 }
 
 function requiredRealtimeInvocationUrl(
@@ -851,28 +824,6 @@ function requiredRealtimeInvocationUrl(
 		`Realtime is enabled on branch ${branch.name} (${branch.id}), but the Neon API returned no invocation URL.`,
 		{ details: { branchId: branch.id } },
 	);
-}
-
-/** Normalize the control-plane invocation URL to the WebSocket URL the client SDK needs. */
-function realtimeWebSocketUrl(value: string): string {
-	let parsed: URL;
-	try {
-		parsed = new URL(value);
-	} catch {
-		throw new PlatformError(
-			ErrorCode.ServerError,
-			`Realtime invocation URL is invalid: ${JSON.stringify(value)}.`,
-		);
-	}
-	if (parsed.protocol === "https:") parsed.protocol = "wss:";
-	else if (parsed.protocol === "http:") parsed.protocol = "ws:";
-	else if (parsed.protocol !== "wss:" && parsed.protocol !== "ws:") {
-		throw new PlatformError(
-			ErrorCode.ServerError,
-			`Realtime invocation URL must use http(s) or ws(s): ${JSON.stringify(value)}.`,
-		);
-	}
-	return parsed.toString();
 }
 
 /**
@@ -894,7 +845,6 @@ export async function fetchEnvKeys(
 
 export type FetchEnvKeysState = {
 	env: ResolvedNeonEnv;
-	authSnapshot: NeonAuthSnapshot | null;
 };
 
 export type FetchEnvKeysOptions = FetchEnvOptions & {
@@ -906,10 +856,6 @@ export type FetchEnvKeysOptions = FetchEnvOptions & {
 	 * without converting an unscoped fetch into a static policy-key list.
 	 */
 	omitKeys?: readonly string[];
-	/** Credentials already listed for this branch while verifying saved values. */
-	credentials?: NeonCredentialMeta[];
-	/** Discovery and secret rotation share one deadline. */
-	realtimePoll?: RealtimePoll;
 };
 
 /**
@@ -1113,7 +1059,6 @@ export async function fetchEnvKeysState(
 			api,
 			projectId,
 			branch,
-			poll: options.realtimePoll ?? realtimePoll(),
 			wantsUrl: wants(K.realtime.url),
 			wantsSecret: wants(K.realtime.secret),
 		});
@@ -1121,7 +1066,7 @@ export async function fetchEnvKeysState(
 		if (wants(K.realtime.url)) {
 			realtimeEnv.url = requiredValue(
 				realtime.url,
-				"WebSocket URL for enabled Realtime",
+				"endpoint URL for enabled Realtime",
 			);
 		}
 		if (wants(K.realtime.secret)) {
@@ -1171,7 +1116,6 @@ export async function fetchEnvKeysState(
 		const secrets = wantsCredential
 			? await resolveBranchCredentialSecrets({
 					api,
-					credentials: options.credentials,
 					projectId,
 					branchId: branch.id,
 					branchName: branch.name,
@@ -1217,7 +1161,7 @@ export async function fetchEnvKeysState(
 		}
 	}
 
-	return { env: result, authSnapshot };
+	return { env: result };
 }
 
 export type BranchPolicy = {
@@ -1238,7 +1182,7 @@ export async function resolveBranchPolicy(
 	resolved?: NeonBranchSnapshot,
 ): Promise<BranchPolicy> {
 	const branch = resolved ?? (await listAndResolveBranch(options, api));
-	const desired = resolveConfig(config, {
+	const desired = resolveConfig(withoutOriginsFunction(config), {
 		name: branch.name,
 		id: branch.id,
 		exists: true,
@@ -1419,7 +1363,6 @@ export function defaultAiGatewayCredential(
  */
 async function resolveBranchCredentialSecrets(args: {
 	api: NeonApi;
-	credentials: NeonCredentialMeta[] | undefined;
 	projectId: string;
 	branchId: string;
 	branchName: string;
@@ -1429,9 +1372,7 @@ async function resolveBranchCredentialSecrets(args: {
 		args.scopes.includes("storage:read") ||
 		args.scopes.includes("storage:write");
 	const needsGateway = args.scopes.includes("ai_gateway:invoke");
-	const live =
-		args.credentials ??
-		(await args.api.listCredentials(args.projectId, args.branchId));
+	const live = await args.api.listCredentials(args.projectId, args.branchId);
 	const now = Date.now();
 	const storageDefault = defaultStorageCredential(live, now);
 	const gatewayDefault = defaultAiGatewayCredential(live, now);

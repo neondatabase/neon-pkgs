@@ -5,6 +5,7 @@ import {
 	type SelectQueryNode,
 } from "kysely";
 import { encodeKyselyParameter } from "./parameter.js";
+import { createKyselySubsetContext, type KyselySubsetTypes } from "./subset.js";
 
 /** Structural surface required from a concrete Kysely select builder. */
 interface KyselySelectQuery {
@@ -23,9 +24,13 @@ interface KyselySelectQuery {
  *
  * @returns An adapter to pass to `createRealtime()` on the application backend.
  */
-export function kyselyAdapter(): RealtimeAdapter<KyselySelectQuery> {
+export function kyselyAdapter(): RealtimeAdapter<
+	KyselySelectQuery,
+	KyselySubsetTypes
+> {
 	return Object.freeze({
 		querySource: "kysely",
+		subsets: Object.freeze({ create: createKyselySubsetContext }),
 		prepare(query: KyselySelectQuery): PreparedLiveQuery {
 			const queryNode = query.toOperationNode();
 			const compiled = new PostgresQueryCompiler().compileQuery(

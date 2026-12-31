@@ -134,6 +134,29 @@ describe("wrapNeonError — HTTP status mapping", () => {
 		const p = err as PlatformError;
 		expect(p.code).toBe(ErrorCode.NotFound);
 		expect(p.message).toContain("project 'proj-x'");
+		expect(p.message).toContain("the API key has access to it");
+	});
+
+	test("404 for Realtime names the region without calling it the cause", () => {
+		const answer = axiosLike(404, {
+			message: "Realtime is not available for this project",
+			request_id: "req-1",
+		});
+		const p = wrapNeonError(answer, {
+			...CTX,
+			regionId: "aws-sa-east-1",
+		}) as PlatformError;
+		expect(p.code).toBe(ErrorCode.NotFound);
+		expect(p.details.status).toBe(404);
+		expect(p.message).toContain(
+			"Realtime isn't available for project 'proj-x', which is in aws-sa-east-1.",
+		);
+		expect(p.message).toContain("if this project's region doesn't");
+		expect(p.message).toContain("req-1");
+		expect(p.message).not.toContain("API key");
+		expect((wrapNeonError(answer, CTX) as PlatformError).message).toContain(
+			"Realtime isn't available for project 'proj-x'. Neon API said",
+		);
 	});
 
 	test("409 → Conflict + name-collision hint", () => {

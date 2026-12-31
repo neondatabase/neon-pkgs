@@ -1,5 +1,25 @@
 # @neondatabase/functions
 
+## 0.12.2
+
+### Patch Changes
+
+- 73db8ff: The type error of `toFunction` names the API groups that have no handlers, such as `No handlers for the group "tasks" of the API "app"`.
+
+## 0.12.1
+
+### Patch Changes
+
+- 7b70839: `attachDatabasePool` keeps the process running when a client loses its connection while it is checked out, for example during a transaction. The query still rejects.
+
+  Your app can now get an extra report for such a drop, in addition to the rejected query: the error also goes to `onUnexpectedError`, or to `console.error` if you don't pass one. There is no extra report for `pool.query()`, or when your code listens for `error` on that client.
+
+## 0.12.0
+
+### Minor Changes
+
+- 220cc52: Add `toFunction` in `@neon/functions/effect`, which serves an Effect `HttpApi` from a Neon Function. `effect` is an optional peer dependency.
+
 ## 0.11.0
 
 ### Minor Changes
