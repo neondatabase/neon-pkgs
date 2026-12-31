@@ -95,8 +95,8 @@ export const formatPulledEnv = (
 	/** The cwd, or the neon.ts directory when the files come from `envFiles`. */
 	relativeTo: string,
 	branch?: ResolvedBranchRef,
-	/** ` --file <path>` when the pull had one, for the commands this names. */
-	fileFlag = "",
+	/** The flags of the pull that the commands named here need to act on the same target. */
+	targetFlags = "",
 ): string => {
 	const created = new Set(outcome.credential?.created ?? []);
 	const count = outcome.written.length;
@@ -145,7 +145,7 @@ export const formatPulledEnv = (
 			row(
 				"Not pulled",
 				`Object Storage, to keep the AWS_* variables already in ${files.map(pathOf).join(", ")}. ` +
-					`Use \`${getCliName()} env pull -s object-storage${fileFlag}\` to replace them.`,
+					`Use \`${getCliName()} env pull -s object-storage${targetFlags}\` to replace them.`,
 			),
 		);
 	}
@@ -161,16 +161,6 @@ export const formatPulledEnv = (
 	}
 	if (created.size > 0) {
 		lines.push("  * new credential, created by this pull");
-	}
-	const credential = outcome.credential;
-	if (credential?.issued && credential.revoked.length > 0) {
-		lines.push(
-			`Revoked the credential it replaced (${credential.revoked.join(", ")}).`,
-		);
-	} else if (credential?.issued && credential.superseded.length > 0) {
-		lines.push(
-			`Left the credential it replaced live (${credential.superseded.join(", ")}): this pull can't tell which other variables still use it. Revoke it in the Neon Console if nothing does.`,
-		);
 	}
 	return `${lines.join("\n")}\n`;
 };

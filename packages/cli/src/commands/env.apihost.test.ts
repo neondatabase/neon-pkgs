@@ -10,12 +10,11 @@ vi.mock("../dev/env.js", async (importOriginal) => {
 		resolveNeonEnvVars: vi.fn(() =>
 			Promise.resolve({
 				vars: {},
+				unreported: [],
 				credential: {
-					issued: false,
 					keys: [],
 					fresh: [],
-					revoked: [],
-					superseded: [],
+					created: [],
 				},
 			}),
 		),

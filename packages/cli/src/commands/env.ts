@@ -552,12 +552,19 @@ export const pull = async (
 	// stderr, like the log lines it replaces: commands that bundle a pull (`config apply -o json`,
 	// `claim create -o yaml`) print machine-readable output on stdout.
 	const displayBase = listedFrom ?? cwd;
+	const branchFlags = ` --project-id ${props.projectId} --branch ${branchId}`;
 	const fileFlag =
 		props.file !== undefined ? ` --file ${shellQuote(props.file)}` : "";
 	process.stderr.write(
-		formatPulledEnv(outcome, displayBase, namedBranch, fileFlag),
+		formatPulledEnv(
+			outcome,
+			displayBase,
+			namedBranch,
+			// A bundled pull reads the linked branch, which is the default.
+			`${opts.bundled ? "" : branchFlags}${fileFlag}`,
+		),
 	);
-	const retry = `${getCliName()} env pull --project-id ${props.projectId} --branch ${branchId}${fileFlag}`;
+	const retry = `${getCliName()} env pull${branchFlags}${fileFlag}`;
 	for (const { file, staleStorage } of files) {
 		if (staleStorage === undefined) continue;
 		log.warning(

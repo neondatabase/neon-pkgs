@@ -29,12 +29,9 @@ describe("formatPulledEnv", () => {
 					},
 				],
 				credential: {
-					issued: true,
 					keys: ["AWS_ACCESS_KEY_ID", "NEON_AI_GATEWAY_TOKEN"],
 					fresh: ["AWS_ACCESS_KEY_ID", "NEON_AI_GATEWAY_TOKEN"],
 					created: ["NEON_AI_GATEWAY_TOKEN"],
-					revoked: ["neon-env-old"],
-					superseded: [],
 				},
 			},
 			cwd,
@@ -49,7 +46,6 @@ describe("formatPulledEnv", () => {
 				"  AI Gateway      NEON_AI_GATEWAY_TOKEN*, NEON_AI_GATEWAY_BASE_URL",
 				"  Removed         NEON_AUTH_BASE_URL, NEON_AUTH_JWKS_URL (not produced by this pull)",
 				"  * new credential, created by this pull",
-				"Revoked the credential it replaced (neon-env-old).",
 				"",
 			].join("\n"),
 		);

@@ -287,13 +287,16 @@ export const handler = async (props: CheckoutProps) => {
 	// itself already succeeded.
 	const needsCreateAfter = created && hooks?.create?.after;
 	if (config && (hooks?.checkout?.after || needsCreateAfter)) {
-		const env = await resolveHookEnv(config, {
-			projectId,
-			branch: branchId,
-			createCredentials: pulled.status !== "failed",
-			...(props.apiKey ? { apiKey: props.apiKey } : {}),
-			...(props.apiHost ? { apiHost: props.apiHost } : {}),
-		});
+		const env = await resolveHookEnv(
+			config,
+			{
+				projectId,
+				branch: branchId,
+				...(props.apiKey ? { apiKey: props.apiKey } : {}),
+				...(props.apiHost ? { apiHost: props.apiHost } : {}),
+			},
+			pulled,
+		);
 		if (env) {
 			const branch = await buildHookBranch({
 				apiClient: props.apiClient,

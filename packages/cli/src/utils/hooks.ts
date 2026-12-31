@@ -15,8 +15,11 @@ import {
 	NEON_ENV_VAR_KEYS,
 	type ResolvedNeonEnv,
 } from "@neon-internals/env-core/env";
+import { savedSecrets } from "@neon-internals/env-core/reuse-secrets";
 
 import type { NeonApiClient } from "../api.js";
+import type { AutoPullResult } from "../commands/env.js";
+import { readEnvFile } from "../env_file.js";
 import { log } from "../log.js";
 import { loadProjectConfig } from "../project.js";
 
@@ -221,9 +224,12 @@ const runAfter = async (
 /**
  * Fetch the branch's resolved Neon env (DATABASE_URL, …) for an `after` hook, shaped into
  * {@link HookEnv}. Resolved in-memory regardless of `--env-pull`, so a migration hook always
- * has a connection string even when no `.env` is written. When only the Object Storage or AI
- * Gateway keys can't be read, the hook runs without them. Returns `undefined` on any other
- * failure so the caller can skip the hook with a warning rather than crash.
+ * has a connection string even when no `.env` is written. Without readable Object Storage or
+ * AI Gateway credentials, the hook runs without those variables. Returns `undefined` on any
+ * other failure so the caller can skip the hook with a warning rather than crash.
+ *
+ * `pulled` is the env pull that ran before. The hook gets the credentials in the file it
+ * wrote, and after a failed pull none is created.
  *
  * `config` is the same policy the checkout/deploy is already working from — it decides
  * which namespaces `fetchEnvKeys` resolves (an empty/default `Config` would resolve
@@ -232,39 +238,39 @@ const runAfter = async (
 export const resolveHookEnv = async (
 	config: Config,
 	options: FetchEnvKeysOptions,
+	pulled: AutoPullResult,
 ): Promise<HookEnv | undefined> => {
+	const written = pulled.status === "written" ? pulled.files[0] : undefined;
 	try {
-		const resolved = await fetchEnvKeys(config, options, null);
-		return shapeHookEnv(resolved);
-	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
-		const { storage, aiGateway } = NEON_ENV_VAR_KEYS;
-		const withoutKeys = await fetchEnvKeys(
+		const resolved = await fetchEnvKeys(
 			config,
 			{
 				...options,
-				omitKeys: [
-					storage.accessKeyId,
-					storage.secretAccessKey,
-					aiGateway.apiKey,
-				],
+				...(written
+					? { saved: savedSecrets(readEnvFile(written.file)) }
+					: {}),
+				createCredentials: pulled.status !== "failed",
+				onCredentialError: (error) => {
+					log.warning(
+						"The after hook runs without Object Storage and AI Gateway variables: %s",
+						error instanceof Error ? error.message : String(error),
+					);
+					// A hook inherits this process's env, which can hold another branch's.
+					for (const key of [
+						...Object.values(NEON_ENV_VAR_KEYS.storage),
+						...Object.values(NEON_ENV_VAR_KEYS.aiGateway),
+					]) {
+						delete process.env[key];
+					}
+				},
 			},
 			null,
-		).catch(() => undefined);
-		if (withoutKeys === undefined) {
-			log.warning(
-				"Could not resolve env for the after hook: %s",
-				message,
-			);
-			return undefined;
-		}
-		if (withoutKeys.storage || withoutKeys.aiGateway) {
-			log.warning(
-				"The after hook runs without Object Storage and AI Gateway variables: %s",
-				message,
-			);
-		}
-		return shapeHookEnv(withoutKeys);
+		);
+		return shapeHookEnv(resolved);
+	} catch (err) {
+		const message = err instanceof Error ? err.message : String(err);
+		log.warning("Could not resolve env for the after hook: %s", message);
+		return undefined;
 	}
 };
 

@@ -201,12 +201,9 @@ const CLAIMABLE_RESOLVE_ORDER = [
 ] as const;
 
 const emptyClaimableCredential = (): CredentialOutcome => ({
-	issued: false,
 	keys: [],
 	fresh: [],
 	created: [],
-	revoked: [],
-	superseded: [],
 });
 
 const isClaimableUnsupportedService = (service: NeonService): boolean =>
@@ -505,11 +502,6 @@ export const resolveNeonEnvVars = async (
 					omitKeys: ownedEnvServiceKeys(omitted.enabled).filter(
 						(key) => !omitted.keys.some((used) => used === key),
 					),
-					// The credential behind a gateway token can also back Object Storage keys
-					// that this pull does not rewrite.
-					...(omitted.enabled.includes("ai-gateway")
-						? { revokeSuperseded: false }
-						: {}),
 				},
 			);
 			return { ...resolved, ...incomplete };
@@ -560,11 +552,6 @@ export const resolveNeonEnvVars = async (
 						projectId: ctx.projectId,
 						branchId: ctx.branchId,
 						resolvedBranch,
-						// Storage keys this pull leaves unrefreshed may name the credential a
-						// refreshed gateway token replaces.
-						revokeSuperseded:
-							ctx.secretServices === undefined ||
-							config.preview?.buckets !== undefined,
 					})
 				: await fetchAndProject(config, ctx, { resolvedBranch });
 		return {
@@ -707,7 +694,6 @@ const resolveWithImpliedGateway = async (
 		projectId: string;
 		branchId: string;
 		resolvedBranch: NeonBranchSnapshot;
-		revokeSuperseded?: boolean;
 	},
 ): Promise<ResolvedNeonEnvVars> => {
 	const unreachable = await credentialsUnreachable(ctx, branch);
@@ -717,9 +703,6 @@ const resolveWithImpliedGateway = async (
 			ctx,
 			{
 				resolvedBranch: branch.resolvedBranch,
-				...(branch.revokeSuperseded === false
-					? { revokeSuperseded: false }
-					: {}),
 			},
 		);
 	}
@@ -871,12 +854,8 @@ const resolveSelectedServices = async (
 		},
 		{ directServices, envKeys, optional },
 	);
-	// A selection resolves part of the branch, so it must not revoke: the credential its
-	// persisted secrets name may also back a service it is not resolving. See
-	// `fetchEnvReusingSecrets`'s `revokeSuperseded`.
 	const resolved = await fetchAndProject(config, ctx, {
 		keys: selectedKeys,
-		revokeSuperseded: false,
 	});
 	return skipped.length > 0 ? { ...resolved, skipped } : resolved;
 };
@@ -1267,7 +1246,6 @@ const fetchAndProject = async (
 	opts: {
 		keys?: readonly string[];
 		omitKeys?: readonly string[];
-		revokeSuperseded?: boolean;
 		resolvedBranch?: NeonBranchSnapshot;
 	} = {},
 ): Promise<ResolvedNeonEnvVars> => {
@@ -1280,7 +1258,6 @@ const fetchAndProject = async (
 		...(ctx.databaseName ? { databaseName: ctx.databaseName } : {}),
 		...(opts.keys ? { keys: opts.keys } : {}),
 		...(opts.omitKeys ? { omitKeys: opts.omitKeys } : {}),
-		...(opts.revokeSuperseded === false ? { revokeSuperseded: false } : {}),
 		...(opts.resolvedBranch ? { resolvedBranch: opts.resolvedBranch } : {}),
 		// Deployed functions get NEON_FUNCTION_HOST_SUFFIX whether or not neon.ts declares
 		// any, so local env carries it too.

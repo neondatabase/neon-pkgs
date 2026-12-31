@@ -107,8 +107,8 @@ export const builder = (argv: yargs.Argv) =>
 				"loads only that file instead. Functions inherit every loaded variable.",
 				"",
 				"`dev` reuses the branch credential behind the AI Gateway and object storage from",
-				"the file `env pull` writes, and never writes to it. With no such file it issues a",
-				"credential on every start, so run `env pull` once if you restart often.",
+				"the file `env pull` writes, and never writes to it. With no such file it reads the",
+				"branch's credentials, and creates one when none can be read.",
 			].join("\n"),
 		)
 		.strict();
@@ -122,11 +122,8 @@ export const builder = (argv: yargs.Argv) =>
  * - **The AI Gateway is asked for**, like `env pull` does, because nothing can detect it.
  *   Without this, a function that works deployed fails locally with no `NEON_AI_GATEWAY_*`,
  *   which is exactly the difference `dev` exists to eliminate.
- * - **The local dotenv file is layered in**, so the branch credential behind the gateway and
- *   object storage is *reused* rather than re-minted. `dev` writes no file of its own, so
- *   without a source of persisted secrets every start would mint a credential and leave the
- *   last one live — one orphan per restart. `neon-env run` already reads the file for this
- *   reason; `dev` was the one that didn't.
+ * - **The local dotenv file is layered in**, so a function gets the same credential from
+ *   `dev` as from the file, which need not be the branch's default.
  */
 export const devEnvContext = (
 	props: Pick<DevProps, "projectId" | "apiKey" | "apiHost" | "configDir"> & {
@@ -172,20 +169,12 @@ export const devEnvContext = (
 export const reportDevCredential = (
 	credential: CredentialOutcome | undefined,
 ) => {
-	if (!credential?.issued) return;
-	if (credential.revoked.length > 0) {
-		log.info(
-			"Wrote credential secrets — %s changed. Revoked the leftover it replaced (%s).",
-			credential.keys.join(", "),
-			credential.revoked.join(", "),
-		);
-		return;
-	}
+	if (!credential || credential.fresh.length === 0) return;
 	log.warning(
 		"Resolved credential secrets for this run (%s) without writing them to a file. " +
 			`Run \`${getCliName()} env pull\` once so restarts reuse them instead of ` +
 			"revealing or minting again.",
-		credential.keys.join(", "),
+		credential.fresh.join(", "),
 	);
 };
 

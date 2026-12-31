@@ -793,21 +793,21 @@ describe("env pull", () => {
 		await pull(baseProps(api, cwd));
 
 		expect(api.createCalls).toBe(0);
-		expect(api.revealCalls).toBe(1);
 		expect(readFileSync(join(cwd, ".env.local"), "utf8")).toBe(afterFirst);
 	});
 
 	it("keeps the file's working storage key although the branch has a default", async () => {
 		const minting = new StorageNeonApi();
 		await pull(baseProps(minting, cwd));
-		const before = readFileSync(join(cwd, ".env.local"), "utf8");
 		const api = new DefaultCredsNeonApi();
 		api.credentials.push(...minting.credentials);
 
 		await pull(baseProps(api, cwd));
 
-		expect(readFileSync(join(cwd, ".env.local"), "utf8")).toBe(before);
-		expect(api.revealCalls).toBe(0);
+		expect(readEnvFile(join(cwd, ".env.local")).AWS_ACCESS_KEY_ID).toBe(
+			minting.credentials[0]?.tokenId,
+		);
+		expect(api.createCalls).toBe(0);
 		expect(api.credentials.filter((c) => c.revokedAt)).toEqual([]);
 	});
 
@@ -978,22 +978,6 @@ describe("env pull --service", () => {
 
 		expect(logged).toContain("* new credential, created by this pull");
 		expect(logged).not.toContain("Left the credential it replaced live");
-	});
-
-	it("names the credential a scoped pull replaced but left live", async () => {
-		const minting = new StorageNeonApi();
-		await pull({ ...baseProps(minting, cwd), services: ["ai-gateway"] });
-		const api = new DefaultCredsNeonApi();
-		api.credentials.push(...minting.credentials);
-
-		const logged = await captureLog(async () => {
-			await pull({ ...baseProps(api, cwd), services: ["ai-gateway"] });
-		});
-
-		expect(logged).toContain(
-			"Left the credential it replaced live (cred-fake-0001)",
-		);
-		expect(api.credentials.filter((c) => c.revokedAt)).toEqual([]);
 	});
 
 	it("restores a missing storage secret without touching the AI Gateway token that shares the key", async () => {
@@ -2241,26 +2225,19 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 		expect(readFileSync(file, "utf8")).toBe(before);
 	});
 
-	it("replaces a stale AI Gateway token without revoking the credential Object Storage shares", async () => {
+	it("keeps an AI Gateway token that shares its credential with Object Storage", async () => {
 		const minting = new StorageNeonApi();
 		await pull(baseProps(minting, cwd), { implyAiGateway: true });
 		const before = readEnvFile(file);
 		expect(before.NEON_AI_GATEWAY_TOKEN).toBeDefined();
 		writePolicy(FUNCTIONS_ONLY_POLICY);
-
-		await pull(baseProps(minting, cwd), { bundled: true });
-		expect(readEnvFile(file)).toEqual(before);
-
 		const api = new DefaultCredsNeonApi();
 		api.credentials.push(...minting.credentials);
+
 		await pull(baseProps(api, cwd), { bundled: true });
 
-		const after = readEnvFile(file);
-		expect(after.NEON_AI_GATEWAY_TOKEN).toBe(
-			`nt_live_${GATEWAY_DEFAULT_SHORT}_secret`,
-		);
-		expect(after.AWS_ACCESS_KEY_ID).toBe(before.AWS_ACCESS_KEY_ID);
-		expect(minting.credentials[0]?.revokedAt).toBeUndefined();
+		expect(readEnvFile(file)).toEqual(before);
+		expect(api.credentials.filter((c) => c.revokedAt)).toEqual([]);
 	});
 
 	it("keeps this branch's AI Gateway token when credentials cannot be listed", async () => {
@@ -2468,7 +2445,7 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 		}
 	});
 
-	it("names the --file target in the command that replaces the AWS_* variables", async () => {
+	it("names the pull's target in the command that replaces the AWS_* variables", async () => {
 		mkdirSync(join(cwd, "my app"));
 		const file = join("my app", ".env.local");
 		writeFileSync(join(cwd, file), "AWS_PROFILE=work\n");
@@ -2479,7 +2456,7 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 		});
 
 		expect(logged).toContain(
-			"env pull -s object-storage --file 'my app/.env.local'`",
+			`env pull -s object-storage --project-id ${PROJECT_ID} --branch ${BRANCH_ID} --file 'my app/.env.local'\``,
 		);
 		await pull({ ...props, services: ["object-storage"] });
 		expect(readEnvFile(join(cwd, file)).AWS_ENDPOINT_URL_S3).toBe(
@@ -2905,6 +2882,60 @@ describe("the env of a deploy.after hook", () => {
 			expect(env.storage?.accessKeyId).toBe(api.credentials[0]?.tokenId);
 			expect(env.aiGateway?.apiKey).toBeDefined();
 		}
+	});
+
+	it("has the key that the pull kept, without creating one when the branch has no default", async () => {
+		const api = new StorageNeonApi();
+		await api.createCredential(PROJECT_ID, BRANCH_ID, {
+			name: "app",
+			scopes: ["storage:read", "storage:write", "ai_gateway:invoke"],
+			principalType: "user",
+		});
+		writeFileSync(
+			join(cwd, ".env.local"),
+			`AWS_ACCESS_KEY_ID=cred-fake-0001\nAWS_SECRET_ACCESS_KEY=${"s3secret1".padEnd(64, "0")}\nNEON_AI_GATEWAY_TOKEN=nt_live_credfake0001_secret\n`,
+		);
+
+		await deploy(api);
+
+		expect(hookEnvs[0]?.storage?.accessKeyId).toBe("cred-fake-0001");
+		expect(api.createCalls).toBe(1);
+	});
+
+	it("leaves a shell hook without another branch's variables when credentials cannot be read", async () => {
+		const api = new StorageNeonApi();
+		api.listCredentials = async () => {
+			throw new PlatformError(ErrorCode.ServerError, "HTTP 503");
+		};
+		const config = join(cwd, "neon.ts");
+		const script = join(cwd, "hook.mjs");
+		const output = join(cwd, "hook.json");
+		writeFileSync(
+			script,
+			`import { writeFileSync } from "node:fs";
+			const { DATABASE_URL, AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID } = process.env;
+			writeFileSync(${JSON.stringify(output)}, JSON.stringify([Boolean(DATABASE_URL), AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID]));\n`,
+		);
+		writeFileSync(
+			config,
+			`export default {
+				buckets: { assets: {} },
+				experimental: { hooks: { deploy: { after: ${JSON.stringify(`node ${script}`)} } } },
+			};\n`,
+		);
+		vi.stubEnv("AWS_ENDPOINT_URL_S3", "https://br-previous.storage.fake");
+		vi.stubEnv("AWS_ACCESS_KEY_ID", "cred-previous");
+		try {
+			await applyCmd({ ...baseProps(api, cwd), config, envPull: true });
+		} finally {
+			vi.unstubAllEnvs();
+		}
+
+		expect(JSON.parse(readFileSync(output, "utf8"))).toEqual([
+			true,
+			null,
+			null,
+		]);
 	});
 
 	it("has the current AI Gateway token after the default was rotated", async () => {

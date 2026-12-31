@@ -188,11 +188,11 @@ Object storage and the AI Gateway are backed by platform default credentials on 
 
 Secrets (`s3_secret_access_key`, `api_token`) are returned from reveal as well as at mint time. Call `fetchEnv` on every start without reusing what you already hold and you reveal the same credential again each time.
 
-A persisted Object Storage key is reusable while it names a live credential of the branch with read and write access. A persisted AI Gateway token also has to be the platform default when the branch has one. A presence check cannot tell a real secret from a `.env.example` placeholder.
+A persisted secret is reusable while it names a live credential of the branch with the scopes that the service needs. A presence check cannot tell a real secret from a `.env.example` placeholder.
 
 No local bookkeeping is needed to do it, because the secrets carry their own credential id: `AWS_ACCESS_KEY_ID` **is** the credential's token id, and the AI Gateway token is minted as `nt_live_<tokenIdShort>_<secret>`. So the `.env` you are about to rewrite already records which credential issued it.
 
-The [`neon` CLI](../cli) additionally reuses persisted secrets (`neon env pull`, `neon dev`) so a loop does not re-reveal every start. `fetchEnv` itself reveals or mints on every call.
+The [`neon` CLI](../cli) keeps the credentials that your env file names (`neon env pull`, `neon dev`). `fetchEnv` reads no file and picks the default.
 
 ### Fetching a subset
 

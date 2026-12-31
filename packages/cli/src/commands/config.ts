@@ -2141,14 +2141,17 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 	// here regardless of `--no-env-pull`, so a migration hook always has a connection string.
 	// A hook failure degrades to a warning — the apply already succeeded.
 	if (hooks?.deploy?.after) {
-		const env = await resolveHookEnv(config, {
-			projectId: props.projectId,
-			branch: branchId,
-			createCredentials: pulled.status !== "failed",
-			...(props.apiKey ? { apiKey: props.apiKey } : {}),
-			...(props.apiHost ? { apiHost: props.apiHost } : {}),
-			...(props.runtimeApi ? { api: props.runtimeApi } : {}),
-		});
+		const env = await resolveHookEnv(
+			config,
+			{
+				projectId: props.projectId,
+				branch: branchId,
+				...(props.apiKey ? { apiKey: props.apiKey } : {}),
+				...(props.apiHost ? { apiHost: props.apiHost } : {}),
+				...(props.runtimeApi ? { api: props.runtimeApi } : {}),
+			},
+			pulled,
+		);
 		if (env) {
 			await runDeployAfterHook({
 				hooks,

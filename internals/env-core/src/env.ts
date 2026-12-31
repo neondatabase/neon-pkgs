@@ -861,8 +861,19 @@ export type FetchEnvKeysOptions = FetchEnvOptions & {
 	 * without converting an unscoped fetch into a static policy-key list.
 	 */
 	omitKeys?: readonly string[];
+	/** Secrets the caller holds. Each is kept while the credential it names works. */
+	saved?: SavedSecrets;
 	/** `false` fails instead of creating a credential when no existing one can be read. */
 	createCredentials?: boolean;
+	/** Called instead of failing when credentials can't be read. Their vars are left out. */
+	onCredentialError?: (error: unknown) => void;
+};
+
+/** The secrets of a branch's credentials as persisted in an env source. Empty means absent. */
+export type SavedSecrets = {
+	accessKeyId: string;
+	secretAccessKey: string;
+	apiToken: string;
 };
 
 /**
@@ -1127,11 +1138,16 @@ export async function fetchEnvKeysState(
 					projectId,
 					branchId: branch.id,
 					branchName: branch.name,
+					saved: options.saved,
 					create: options.createCredentials ?? true,
 					scopes: previewCredentialScopes(desired.preview, {
 						storage: wantsStorageCredential,
 						aiGateway: wantsGatewayCredential,
 					}),
+				}).catch((error: unknown) => {
+					if (!options.onCredentialError) throw error;
+					options.onCredentialError(error);
+					return null;
 				})
 			: null;
 		if (secrets) created = secrets.created;
@@ -1255,14 +1271,8 @@ export function previewCredentialScopes(
 	});
 }
 
-/** What an app needs from an Object Storage key. */
-export const STORAGE_KEY_SCOPES: readonly CredentialScope[] = [
-	"storage:read",
-	"storage:write",
-];
-
 /** The `name` this tool stamps on every credential it mints, so it can recognize its own. */
-export function credentialName(branchName: string): string {
+function credentialName(branchName: string): string {
 	return `${CREDENTIAL_NAME_PREFIX}${branchName}`;
 }
 
@@ -1320,90 +1330,42 @@ export function policyEnvKeys(
 	];
 }
 
-type BranchCredentialSecrets = {
-	accessKeyId: string;
-	secretAccessKey: string;
-	apiToken: string;
-};
-
 /** Exact `name` values the credentials list endpoint returns for the platform defaults. */
 const DEFAULT_AI_GATEWAY_CREDENTIAL_NAME = "Default AI gateway credential";
 const DEFAULT_OBJECT_STORAGE_CREDENTIAL_NAME =
 	"Default object storage credential";
 
 /** Whether an issued credential can still be used: not revoked, not past its expiry. */
-export function isLiveCredential(
-	meta: NeonCredentialMeta,
-	now: number,
-): boolean {
+function isLiveCredential(meta: NeonCredentialMeta, now: number): boolean {
 	if (meta.revokedAt !== undefined) return false;
 	if (meta.expiresAt === undefined) return true;
 	const expiresAt = Date.parse(meta.expiresAt);
 	return Number.isNaN(expiresAt) || expiresAt > now;
 }
 
-export function defaultStorageCredential(
-	live: readonly NeonCredentialMeta[],
-	now: number,
-): NeonCredentialMeta | null {
-	return (
-		live.find(
-			(meta) =>
-				meta.name === DEFAULT_OBJECT_STORAGE_CREDENTIAL_NAME &&
-				isLiveCredential(meta, now),
-		) ?? null
-	);
-}
-
-export function defaultAiGatewayCredential(
-	live: readonly NeonCredentialMeta[],
-	now: number,
-): NeonCredentialMeta | null {
-	return (
-		live.find(
-			(meta) =>
-				meta.name === DEFAULT_AI_GATEWAY_CREDENTIAL_NAME &&
-				isLiveCredential(meta, now),
-		) ?? null
-	);
-}
-
 /**
- * The newest live credential that this tool created and that has `scopes`. A branch lists the
- * ones of the branches it was created from too, and they work on it.
+ * The credential id embedded in an AI Gateway token. The API mints them as
+ * `nt_live_<tokenIdShort>_<secret>`, and `tokenIdShort` is the public identifier the credentials
+ * list reports — so a persisted token names the credential that issued it. Returns `null` for
+ * anything not in that shape (a `.env.example` placeholder, a hand-typed value).
  */
-function newestIssuedCredential(
-	listed: readonly NeonCredentialMeta[],
-	scopes: readonly CredentialScope[],
-	now: number,
-): NeonCredentialMeta | null {
-	const issued = listed.filter(
-		(meta) =>
-			meta.name?.startsWith(CREDENTIAL_NAME_PREFIX) === true &&
-			meta.principalType === "user" &&
-			isLiveCredential(meta, now) &&
-			credentialScopesSatisfied(meta.scopes, scopes),
-	);
-	return issued.reduce<NeonCredentialMeta | null>(
-		(newest, meta) =>
-			newest === null ||
-			Date.parse(meta.createdAt) > Date.parse(newest.createdAt)
-				? meta
-				: newest,
-		null,
-	);
+function gatewayTokenIdShort(apiToken: string): string | null {
+	return /^nt_live_([^_]+)_.+$/.exec(apiToken)?.[1] ?? null;
 }
 
+const newest = (
+	listed: readonly NeonCredentialMeta[],
+): NeonCredentialMeta | undefined =>
+	[...listed].sort(
+		(a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
+	)[0];
+
 /**
- * Resolve secrets for object storage / the AI Gateway.
- *
- * Regions that expose those products already have platform defaults on every branch, so
- * those are revealed by exact name. Without one, the credential an earlier call created is
- * revealed, and only the half (or both) that has neither is created. Regions without the
- * credentials endpoint still fail at list.
- *
- * A caller that already holds working secrets should leave the secret keys out of `keys`
- * (see {@link fetchEnvReusingSecrets}) instead of revealing them again.
+ * Resolve secrets for object storage / the AI Gateway. Each comes from the first of these
+ * whose secret can be read: the credential the caller holds, the platform default, the newest
+ * one this tool created. A branch lists the ones of the branches it was created from too, and
+ * they work on it. Only what none of them covers is created. Regions without the credentials
+ * endpoint fail at list.
  */
 async function resolveBranchCredentialSecrets(args: {
 	api: NeonApi;
@@ -1411,32 +1373,49 @@ async function resolveBranchCredentialSecrets(args: {
 	branchId: string;
 	branchName: string;
 	scopes: CredentialScope[];
+	saved: SavedSecrets | undefined;
 	create: boolean;
-}): Promise<BranchCredentialSecrets & { created: string[] }> {
-	const needsStorage =
-		args.scopes.includes("storage:read") ||
-		args.scopes.includes("storage:write");
-	const needsGateway = args.scopes.includes("ai_gateway:invoke");
-	const listed = await args.api.listCredentials(
-		args.projectId,
-		args.branchId,
-	);
+}): Promise<SavedSecrets & { created: string[] }> {
+	const { api, projectId, branchId, saved } = args;
 	const now = Date.now();
-	const reveal = async (
-		platformDefault: NeonCredentialMeta | null,
+	const live = (await api.listCredentials(projectId, branchId)).filter(
+		(meta) => isLiveCredential(meta, now),
+	);
+	const find = async (
 		scopes: readonly CredentialScope[],
-	): Promise<NeonCredentialReveal | null> => {
+		defaultName: string,
+		held: {
+			isFrom: (meta: NeonCredentialMeta) => boolean;
+			secret: string;
+		},
+		secretOf: (revealed: NeonCredentialReveal) => string,
+	): Promise<{ tokenId: string; secret: string } | null> => {
+		const usable = live.filter((meta) =>
+			credentialScopesSatisfied(meta.scopes, scopes),
+		);
+		const own = usable.find(held.isFrom);
 		for (const meta of [
-			platformDefault,
-			newestIssuedCredential(listed, scopes, now),
+			own,
+			usable.find((candidate) => candidate.name === defaultName),
+			newest(
+				usable.filter(
+					(candidate) =>
+						candidate.principalType === "user" &&
+						candidate.name?.startsWith(CREDENTIAL_NAME_PREFIX),
+				),
+			),
 		]) {
-			if (meta === null) continue;
+			if (meta === undefined) continue;
+			const { tokenId } = meta;
 			try {
-				return await args.api.revealCredential(
-					args.projectId,
-					args.branchId,
-					meta.tokenId,
+				// Also for the credential the caller holds: rotating one changes its secret and
+				// keeps its id.
+				const revealed = await api.revealCredential(
+					projectId,
+					branchId,
+					tokenId,
 				);
+				return { tokenId, secret: secretOf(revealed) };
 			} catch (error) {
 				// Neon answers 409 for credentials older than the reveal endpoint: they work,
 				// but only for whoever saved the secret when it was created.
@@ -1446,30 +1425,47 @@ async function resolveBranchCredentialSecrets(args: {
 				) {
 					throw error;
 				}
+				if (meta === own && held.secret !== "") {
+					return { tokenId, secret: held.secret };
+				}
 			}
 		}
 		return null;
 	};
 
-	// The two reveals are independent, so they run together; storage is awaited first so its
-	// error is still the one reported when both fail.
-	const storageReveal = started(async () =>
+	const needsStorage = args.scopes.includes("storage:read");
+	const needsGateway = args.scopes.includes("ai_gateway:invoke");
+	// The two are independent, so they run together; storage is awaited first so its error is
+	// still the one reported when both fail.
+	const storageRead = started(async () =>
 		needsStorage
-			? await reveal(
-					defaultStorageCredential(listed, now),
-					STORAGE_KEY_SCOPES,
+			? await find(
+					["storage:read", "storage:write"],
+					DEFAULT_OBJECT_STORAGE_CREDENTIAL_NAME,
+					{
+						isFrom: (meta) => meta.tokenId === saved?.accessKeyId,
+						secret: saved?.secretAccessKey ?? "",
+					},
+					(revealed) => revealed.s3SecretAccessKey,
 				)
 			: null,
 	);
-	const gatewayReveal = started(async () =>
+	const heldTokenId = gatewayTokenIdShort(saved?.apiToken ?? "");
+	const gatewayRead = started(async () =>
 		needsGateway
-			? await reveal(defaultAiGatewayCredential(listed, now), [
-					"ai_gateway:invoke",
-				])
+			? await find(
+					["ai_gateway:invoke"],
+					DEFAULT_AI_GATEWAY_CREDENTIAL_NAME,
+					{
+						isFrom: (meta) => meta.tokenIdShort === heldTokenId,
+						secret: saved?.apiToken ?? "",
+					},
+					(revealed) => revealed.apiToken,
+				)
 			: null,
 	);
-	const storage = await storageReveal;
-	const gateway = await gatewayReveal;
+	const storage = await storageRead;
+	const gateway = await gatewayRead;
 
 	const missing = {
 		storage: needsStorage && storage === null,
@@ -1488,9 +1484,8 @@ async function resolveBranchCredentialSecrets(args: {
 
 	return {
 		accessKeyId: storage?.tokenId ?? minted?.accessKeyId ?? "",
-		secretAccessKey:
-			storage?.s3SecretAccessKey ?? minted?.secretAccessKey ?? "",
-		apiToken: gateway?.apiToken ?? minted?.apiToken ?? "",
+		secretAccessKey: storage?.secret ?? minted?.secretAccessKey ?? "",
+		apiToken: gateway?.secret ?? minted?.apiToken ?? "",
 		created: credentialEnvKeys(missing),
 	};
 }
@@ -1502,7 +1497,7 @@ async function mintBranchCredential(args: {
 	branchName: string;
 	scopes: CredentialScope[];
 	create: boolean;
-}): Promise<BranchCredentialSecrets> {
+}): Promise<SavedSecrets> {
 	if (!args.create) {
 		throw new PlatformError(
 			ErrorCode.NotFound,

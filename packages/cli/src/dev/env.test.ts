@@ -474,7 +474,7 @@ describe("resolveDevEnv", () => {
 		expect(second.vars.NEON_AI_GATEWAY_TOKEN).toBe(
 			first.vars.NEON_AI_GATEWAY_TOKEN,
 		);
-		expect(second.credential?.issued).toBe(false);
+		expect(second.credential?.fresh).toEqual([]);
 		expect(api.createCalls).toBe(1);
 	});
 
@@ -511,10 +511,10 @@ describe("resolveDevEnv", () => {
 		);
 		expect(api.createCalls).toBe(0);
 		expect(api.revealCalls).toBe(1);
-		expect(result.credential?.issued).toBe(true);
+		expect(result.credential?.fresh).not.toEqual([]);
 	});
 
-	it("reuses a persisted default gateway token without revealing again", async () => {
+	it("keeps a persisted default gateway token", async () => {
 		const api = new DefaultCredsNeonApi();
 		const ctx = {
 			cwd,
@@ -532,9 +532,8 @@ describe("resolveDevEnv", () => {
 		expect(second.vars.NEON_AI_GATEWAY_TOKEN).toBe(
 			first.vars.NEON_AI_GATEWAY_TOKEN,
 		);
-		expect(second.credential?.issued).toBe(false);
+		expect(second.credential?.fresh).toEqual([]);
 		expect(api.createCalls).toBe(0);
-		expect(api.revealCalls).toBe(1);
 	});
 
 	it("keeps the rest of the env when the gateway's credentials cannot be read", async () => {

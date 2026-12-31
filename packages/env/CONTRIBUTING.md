@@ -23,8 +23,8 @@ credential", and a tool that resolves the same branch on every `neon dev` start,
 `checkout`, and `env pull` would leave a live credential behind each time.
 
 Avoiding that requires state: you have to look at the secrets a previous run persisted, work out
-whether they are still usable, and revoke the ones you supersede. That is a genuinely different
-kind of operation, and `fetchEnvReusingSecrets` is where it lives — in
+whether they are still usable, and keep them. That is a genuinely different kind of operation, and
+`fetchEnvReusingSecrets` is where it lives — in
 [`@neon-internals/env-core`](../../internals/env-core), a private workspace package bundled
 into this package and into the `neon` CLI.
 
@@ -91,15 +91,12 @@ sidecar file. Don't add one.
 - **Reuse is verified, not assumed.** A persisted secret is kept only when it names a credential
   that still exists on the branch, is not revoked or expired, and carries every scope the policy
   needs. A presence check is not enough: it cannot tell a real secret from a `.env.example`
-  placeholder. An AI Gateway token also has to be the platform default when there is one.
-- **Creating is the last resort.** The platform default is revealed first, then the newest
-  `neon-env <branch>` credential, which can be one of a parent branch. Neon answers a reveal with 409 for credentials older than the
-  endpoint, and only that moves on to the next choice.
-- **Revocation is deliberately narrow.** Only credentials the persisted secrets named, only
-  those minted under this package's own `neon-env <branch>` name, and never one with a storage
-  scope, because every checkout of the branch can hold the same key. Anything else may belong to a
-  teammate, another checkout, or a deployed function, and nothing observable distinguishes those
-  from an orphan of our own. Widening this needs a very good argument.
+  placeholder. Its secret is read again, because rotating a credential keeps the id.
+- **Creating is the last resort.** After the persisted credential come the platform default and
+  the newest `neon-env <branch>` one, which can be a parent branch's. Neon answers a reveal with
+  409 for credentials older than the endpoint, and only that moves on to the next choice.
+- **Nothing is revoked.** A replaced credential may belong to a teammate, another checkout, or a
+  deployed function, and nothing observable distinguishes those from an orphan of our own.
 
 The call signature, since it is no longer documented anywhere a consumer can read:
 
@@ -108,21 +105,12 @@ const { vars, credential } = await fetchEnvReusingSecrets(config, {
     projectId,
     branch: "main",
     env: { ...process.env, ...readEnvFile(".env") },
-    revokeSuperseded: false, // default: true
 });
 
-// credential.issued     — secrets were revealed or minted
-// credential.keys       — the env vars its secrets surface under
-// credential.created    — the subset of those that come from a new credential
-// credential.revoked    — ids it replaced and revoked
-// credential.superseded — ids it replaced but left live
+// credential.keys    — the env vars its secrets surface under
+// credential.fresh   — the subset whose value differs from `env`
+// credential.created — the subset that comes from a new credential
 ```
-
-`revokeSuperseded: false` is for a caller resolving a **subset** of a branch: object storage and
-the AI Gateway can share one credential, so revoking the one your persisted secrets name can break a
-service the call is not rewriting. The cost is an orphaned credential, which is the safer of the
-two failures, and `credential.superseded` names it so the caller can report it rather than leave
-it invisible. `neon env pull --service` is why it exists.
 
 ## Testing this package
 

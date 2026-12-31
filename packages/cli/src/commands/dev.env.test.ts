@@ -251,12 +251,9 @@ describe("neon dev's resolver context", () => {
 	it("reports secrets it resolved, and names the one thing that stops it recurring", () => {
 		const logged = captureStderr(() =>
 			reportDevCredential({
-				issued: true,
 				keys: ["NEON_AI_GATEWAY_TOKEN"],
 				fresh: ["NEON_AI_GATEWAY_TOKEN"],
 				created: [],
-				revoked: [],
-				superseded: [],
 			}),
 		);
 
@@ -269,39 +266,12 @@ describe("neon dev's resolver context", () => {
 		expect(
 			captureStderr(() =>
 				reportDevCredential({
-					issued: false,
 					keys: ["NEON_AI_GATEWAY_TOKEN"],
 					fresh: [],
 					created: [],
-					revoked: [],
-					superseded: [],
 				}),
 			),
 		).toBe("");
 		expect(captureStderr(() => reportDevCredential(undefined))).toBe("");
-	});
-
-	it("reports a revocation as a replacement, not as an orphan", () => {
-		const logged = captureStderr(() =>
-			reportDevCredential({
-				issued: true,
-				keys: ["NEON_AI_GATEWAY_TOKEN"],
-				fresh: ["NEON_AI_GATEWAY_TOKEN"],
-				created: [],
-				revoked: ["cred-old-0001"],
-				superseded: [],
-			}),
-		);
-
-		expect(logged).toContain(
-			"Revoked the leftover it replaced (cred-old-0001)",
-		);
-		expect(logged).not.toContain("without writing them to a file");
-	});
-
-	it("omits the branch rather than passing undefined when none is resolved", () => {
-		expect(devEnvContext(props, undefined, cwd)).not.toHaveProperty(
-			"branchId",
-		);
 	});
 });

@@ -147,12 +147,9 @@ const realtimeEnv = {
 	},
 	unreported: [],
 	credential: {
-		issued: false,
 		keys: [],
 		fresh: [],
 		created: [],
-		revoked: [],
-		superseded: [],
 	},
 };
 
