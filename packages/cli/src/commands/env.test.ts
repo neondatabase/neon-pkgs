@@ -3280,14 +3280,15 @@ describe("env pull with envFiles in neon.ts", () => {
 			}
 		});
 
-		it("drops a URL that belongs to the other JWKS URL in its file", async () => {
+		it("drops a URL that belongs to another saved JWKS URL from every file", async () => {
 			const jwks = `NEON_AUTH_JWKS_URL=${otherUrl}/.well-known/jwks.json\n`;
 			expect(
 				await urlsAfterPull([
 					jwks + line(otherUrl),
 					line(unrelatedUrl),
+					line(otherUrl),
 				]),
-			).toEqual(["", unrelatedUrl, undefined]);
+			).toEqual(["", unrelatedUrl, ""]);
 		});
 
 		it("keeps each file's own URL when none matches, and copies none", async () => {

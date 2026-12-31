@@ -681,7 +681,7 @@ const layerTargetEnvs = (
 
 /**
  * The Auth URL to write to each file when the API reports none: a saved one that the live JWKS
- * URL belongs to, else the file's own, unless it belongs to the other JWKS URL in that file.
+ * URL belongs to, else the file's own, unless it belongs to another JWKS URL that was saved.
  */
 const authUrlsFor = (
 	envs: readonly Record<string, string>[],
@@ -696,9 +696,10 @@ const authUrlsFor = (
 		);
 	const live = urls.find((url) => url && isUnder(liveJwksUrl, url));
 	if (live) return urls.map(() => live);
-	return urls.map((url, index) =>
-		url && isUnder(envs[index]?.[jwksUrl], url) ? undefined : url,
+	const others = urls.filter(
+		(url, index) => url && isUnder(envs[index]?.[jwksUrl], url),
 	);
+	return urls.map((url) => (others.includes(url) ? undefined : url));
 };
 
 /**
