@@ -657,29 +657,21 @@ const layerTargetEnvs = (
 };
 
 /**
- * The Auth URL to write to each file when the API reports none. The file's branch id does not
- * tell whose URL it is, since a pull of other variables updates it.
+ * The Auth URL to write to each file when the API reports none: a saved one that the live JWKS
+ * URL belongs to, else the file's own, since nothing in the file proves that it is wrong.
  */
 const authUrlsFor = (
 	envs: readonly Record<string, string>[],
 	liveJwksUrl: string | undefined,
 ): (string | undefined)[] | undefined => {
-	const { baseUrl, jwksUrl } = NEON_ENV_VAR_KEYS.auth;
-	if (envs.every((env) => !env[baseUrl])) return undefined;
-	const matching = envs
-		.map((env) => env[baseUrl])
-		.find(
-			(url) =>
-				url &&
-				liveJwksUrl ===
-					`${url.replace(/\/$/, "")}/.well-known/jwks.json`,
-		);
-	if (matching) return envs.map(() => matching);
-	return envs.map((env) =>
-		env[jwksUrl] && liveJwksUrl && env[jwksUrl] !== liveJwksUrl
-			? undefined
-			: env[baseUrl],
+	const urls = envs.map((env) => env[NEON_ENV_VAR_KEYS.auth.baseUrl]);
+	if (!urls.some(Boolean)) return undefined;
+	const matching = urls.find(
+		(url) =>
+			url &&
+			liveJwksUrl === `${url.replace(/\/$/, "")}/.well-known/jwks.json`,
 	);
+	return matching ? urls.map(() => matching) : urls;
 };
 
 /**

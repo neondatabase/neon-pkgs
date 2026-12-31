@@ -728,7 +728,6 @@ function requiredValue<T>(value: T | null, description: string): T {
 }
 
 const REALTIME_POLL_INTERVAL_MS = 1_000;
-const REALTIME_POLL_TIMEOUT_MS = 60_000;
 
 /**
  * Wait for asynchronous Realtime provisioning/rotation before reading its secret. The
@@ -751,7 +750,6 @@ async function resolveRealtimeEnv(args: {
 	}
 	const getSecret = args.api.getProjectBranchRealtimeSecret;
 
-	const deadline = Date.now() + REALTIME_POLL_TIMEOUT_MS;
 	let resolvedEnv: Partial<NeonRealtimeEnv> | undefined;
 	while (resolvedEnv === undefined) {
 		const snapshot: NeonRealtimeSnapshot = await getRealtime.call(
@@ -806,13 +804,6 @@ async function resolveRealtimeEnv(args: {
 		}
 
 		if (resolvedEnv === undefined) {
-			if (Date.now() >= deadline) {
-				throw new PlatformError(
-					ErrorCode.ServerError,
-					`fetchEnv: timed out waiting for a Realtime change on branch ${args.branch.name} (${args.branch.id}). It may still be in progress; try again.`,
-					{ details: { branchId: args.branch.id } },
-				);
-			}
 			await new Promise((resolve) =>
 				setTimeout(resolve, REALTIME_POLL_INTERVAL_MS),
 			);

@@ -945,8 +945,8 @@ const readDataApiEnabled = async (
 };
 
 /**
- * The saved Data API URL while one of the branch's databases serves it, else the URL of the
- * default database, else of the first other one that has a Data API.
+ * The Data API URL of the database that the saved one is for, which its path names. Without
+ * a match, that of the default database, else of the first other one that has a Data API.
  */
 const dataApiUrlInUse = async (
 	api: NeonApi,
@@ -954,6 +954,9 @@ const dataApiUrlInUse = async (
 	branchId: string,
 	saved: string | undefined,
 ): Promise<string | undefined> => {
+	const pathOf = (url: string): string | undefined =>
+		URL.canParse(url) ? new URL(url).pathname : undefined;
+	const savedPath = pathOf(saved ?? "");
 	const names = (await api.listBranchDatabases(projectId, branchId)).map(
 		({ name }) => name,
 	);
@@ -962,9 +965,10 @@ const dataApiUrlInUse = async (
 		...names.filter((candidate) => candidate === NEON_DEFAULT_DATABASE),
 		...names.filter((candidate) => candidate !== NEON_DEFAULT_DATABASE),
 	]) {
-		const dataApi = await api.getNeonDataApi(projectId, branchId, name);
-		if (dataApi?.url === saved) return saved;
-		first ??= dataApi?.url;
+		const url = (await api.getNeonDataApi(projectId, branchId, name))?.url;
+		if (url === undefined) continue;
+		if (savedPath !== undefined && pathOf(url) === savedPath) return url;
+		first ??= url;
 	}
 	return first;
 };
