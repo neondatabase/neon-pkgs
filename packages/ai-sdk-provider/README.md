@@ -82,6 +82,7 @@ These rules apply on the Anthropic Messages and Chat Completions routes. The Res
 | `glm-5-2`, `glm-5-3`, `glm-5-3-flash`, `glm-5-4`, `kimi-k3`, `kimi-k3-1-pro`, `kimi-k3-1-pro-fast` | `frequencyPenalty`, `presencePenalty` |
 | Grok, DeepSeek | `frequencyPenalty`, `presencePenalty` |
 | Meta Llama | `frequencyPenalty`, `presencePenalty`, `seed` |
+| `amazon-ergo-1-0` | `temperature`, `topP`, `frequencyPenalty`, `presencePenalty` |
 | `gemini-3-5-flash-lite`, `gemini-3-1-flash-image`, `gemini-3-pro-image` | `frequencyPenalty`, `presencePenalty` |
 | `gemini-3-7-flash`, `gemini-3-8-flash`, `gemini-4-argon`, `gemini-4-carbon`, `gemini-4-neon` | `temperature`, `topP`, `frequencyPenalty`, `presencePenalty` |
 | `gemini-4-hydrogen`, `gemini-helium`, `gemini-nano-banana-2-1` | `temperature`, `topP`, `frequencyPenalty`, `presencePenalty`, `reasoningEffort` |

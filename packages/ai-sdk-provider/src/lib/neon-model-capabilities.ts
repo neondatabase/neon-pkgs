@@ -343,5 +343,17 @@ export function getNeonModelCapabilities(
 		return { family: "other", ...PERMISSIVE, supportsPenalties: false };
 	}
 
+	// Accepts `temperature` only as 1 and `top_p` only as 0.99.
+	// Exact id: other Amazon models are unmeasured.
+	if (canonicalId(id) === "amazon-ergo-1-0") {
+		return {
+			family: "other",
+			...PERMISSIVE,
+			supportsTemperature: false,
+			supportsTopP: false,
+			supportsPenalties: false,
+		};
+	}
+
 	return { family: "other", ...PERMISSIVE };
 }
