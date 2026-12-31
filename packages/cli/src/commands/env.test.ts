@@ -2108,6 +2108,7 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 		["app", ["neondb", "app"], "app"],
 		["other", ["app"], "app"],
 		["other", ["neondb", "app"], "neondb"],
+		["other", ["app", "reports"], undefined],
 		["app", [], undefined],
 	])("follows the Data API of database %s to a branch that has it on %j", async (saved, withDataApi, expected) => {
 		const urlOf = (name: string, host = "ep-current"): string =>
@@ -2124,7 +2125,7 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 					: null,
 		});
 		api.listBranchDatabases = async (_project, branchId) =>
-			["app", "neondb"].map((name) => ({
+			["app", "neondb", "reports"].map((name) => ({
 				name,
 				branchId,
 				ownerName: "neondb_owner",
@@ -2198,6 +2199,26 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 		}
 
 		expect(readFileSync(file, "utf8")).toBe(before);
+	});
+
+	it("fails when the Realtime secret stays pending", async () => {
+		await pull(baseProps(new FakeNeonApi(enabled), cwd));
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+		const api = new FakeNeonApi({
+			...enabled,
+			getProjectBranchRealtimeSecret: async () => ({
+				secret: "nrt_live_1_previous",
+				pending: true,
+			}),
+		});
+		vi.stubEnv("NEON_REALTIME_POLL_TIMEOUT_MS", "10");
+		try {
+			await expect(
+				pull(baseProps(api, cwd), { bundled: true }),
+			).rejects.toThrow("Timed out waiting for a Realtime change");
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 
 	it("fills a variable that a pull of another branch left empty", async () => {
@@ -3126,6 +3147,16 @@ describe("env pull with envFiles in neon.ts", () => {
 					await urlsAfterPull(saved, "auth: true, ", jwks),
 				).toEqual([match, match, match]);
 			}
+		});
+
+		it("drops a URL that belongs to the other JWKS URL in its file", async () => {
+			const jwks = `NEON_AUTH_JWKS_URL=${otherUrl}/.well-known/jwks.json\n`;
+			expect(
+				await urlsAfterPull([
+					jwks + line(otherUrl),
+					line(unrelatedUrl),
+				]),
+			).toEqual(["", unrelatedUrl, ""]);
 		});
 
 		it("keeps each file's own URL when none matches, and copies none", async () => {

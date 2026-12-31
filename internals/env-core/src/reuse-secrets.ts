@@ -118,6 +118,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		keys?: readonly string[];
 		/** Vars the policy enables that the caller does not want. For a call without `keys`. */
 		omitKeys?: readonly string[];
+		realtimeTimeoutMs?: number;
 		/**
 		 * Revoke the credential a freshly-minted one supersedes. Defaults to `true`.
 		 *

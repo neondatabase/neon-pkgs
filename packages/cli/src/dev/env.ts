@@ -946,7 +946,7 @@ const readDataApiEnabled = async (
 
 /**
  * The Data API URL of the database that the saved one is for, which its path names. Without
- * a match, that of the default database, else of the first other one that has a Data API.
+ * a match, that of the default database, else of the only other one that has a Data API.
  */
 const dataApiUrlInUse = async (
 	api: NeonApi,
@@ -960,7 +960,7 @@ const dataApiUrlInUse = async (
 	const names = (await api.listBranchDatabases(projectId, branchId)).map(
 		({ name }) => name,
 	);
-	let first: string | undefined;
+	const found = new Map<string, string>();
 	for (const name of [
 		...names.filter((candidate) => candidate === NEON_DEFAULT_DATABASE),
 		...names.filter((candidate) => candidate !== NEON_DEFAULT_DATABASE),
@@ -968,9 +968,12 @@ const dataApiUrlInUse = async (
 		const url = (await api.getNeonDataApi(projectId, branchId, name))?.url;
 		if (url === undefined) continue;
 		if (savedPath !== undefined && pathOf(url) === savedPath) return url;
-		first ??= url;
+		found.set(name, url);
 	}
-	return first;
+	return (
+		found.get(NEON_DEFAULT_DATABASE) ??
+		(found.size === 1 ? [...found.values()][0] : undefined)
+	);
 };
 
 const readAiGatewayAvailable = async (
@@ -1326,6 +1329,7 @@ const fetchAndProject = async (
 		// Deployed functions get NEON_FUNCTION_HOST_SUFFIX whether or not neon.ts declares
 		// any, so local env carries it too.
 		functionHostSuffix: "always",
+		realtimeTimeoutMs: realtimePoll().timeoutMs,
 	});
 	return result;
 };
