@@ -52,8 +52,13 @@ export async function openDevFunctions(
 	const origins: Record<string, string> = {};
 	const ports: Record<string, number> = {};
 	const servers: FunctionServer[] = [];
+	let closed: Promise<unknown> | undefined;
+	// Every caller waits, because the next Functions use the same ports and directories.
 	const close = async () => {
-		await Promise.all(servers.splice(0).map((server) => server.close()));
+		closed ??= Promise.all(
+			servers.splice(0).map((server) => server.close()),
+		);
+		await closed;
 	};
 	const reserved = new Set(served.flatMap(({ dev }) => dev?.port ?? []));
 	try {

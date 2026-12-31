@@ -11,9 +11,11 @@ import {
 import { type IncomingMessage, request } from "node:http";
 import { connect } from "node:http2";
 import { createRequire } from "node:module";
+import { createServer as createNetServer } from "node:net";
 import { dirname, join } from "node:path";
 import { text } from "node:stream/consumers";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { gunzipSync } from "node:zlib";
 import { type NeonOptions, neon } from "@neon/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
@@ -75,6 +77,8 @@ const viteConfig = (root: string, options?: NeonOptions): InlineConfig => ({
 	logLevel: "silent",
 	plugins: [tanstackStart({ srcDirectory: "web" }), react(), neon(options)],
 	root,
+	// Vite would restart for the dotenv file of the fixture, which was written just now.
+	server: { watch: null },
 });
 
 const build = async (
@@ -753,6 +757,20 @@ test("writes", () => console.log("the test uses", process.env.DATABASE_URL));
 	for (const [name, content] of Object.entries(files)) {
 		await writeFile(join(root, name), content);
 	}
+	// Another dev server on this computer could take the usual port during a restart.
+	const free = createNetServer().listen(0, "127.0.0.1");
+	await once(free, "listening");
+	const address = free.address();
+	const port = typeof address === "object" ? address?.port : undefined;
+	await promisify(free.close.bind(free))();
+	const config = join(root, "neon.ts");
+	await writeFile(
+		config,
+		(await readFile(config, "utf8")).replace(
+			'source: "functions/api.ts"',
+			`source: "functions/api.ts", dev: { port: ${port} }`,
+		),
+	);
 	return root;
 }
 
@@ -1060,7 +1078,7 @@ test("a second app in the same process is refused when its branch is another one
 		info: () => {},
 		error: (message: string) => void lines.push(message),
 	};
-	await listen({ ...viteConfig(second), customLogger });
+	await listen({ ...viteConfig(second), customLogger, server: {} });
 	await writeDotenv(second, otherBranch);
 	await link(second, "other");
 	await vi.waitFor(() => {

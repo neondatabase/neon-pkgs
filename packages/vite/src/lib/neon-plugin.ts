@@ -64,6 +64,8 @@ interface Session {
 	functions: DevFunctions;
 	/** What the server that runs now was made from. */
 	project: Project;
+	/** The files as the last start or restart found them, also when it failed. */
+	tried: Files;
 	/** Whether the Functions are closed until a restart works. */
 	isStopped: boolean;
 	restart?: Promise<void>;
@@ -89,6 +91,7 @@ export function neon({
 	setupCommand,
 }: NeonOptions = {}): Plugin[] {
 	let noteCopies = () => {};
+	let recheck: NodeJS.Timeout | undefined;
 	let config: ResolvedConfig;
 	let project: Project;
 	let functionUrls: () => Promise<BrowserUrls>;
@@ -211,7 +214,12 @@ export function neon({
 				tls: await readHttps(config.server.https),
 			});
 			if (isStart()) openWithStart.add(functions);
-			const running = { functions, project, isStopped: false };
+			const running = {
+				functions,
+				project,
+				tried: project.files,
+				isStopped: false,
+			};
 			const session: Session = Object.assign(
 				restarting.getStore() ?? running,
 				running,
@@ -283,7 +291,7 @@ export function neon({
 				let tried: Files;
 				let isReplaced: boolean;
 				do {
-					tried = readFiles([
+					tried = session.tried = readFiles([
 						...paths,
 						...config.configFileDependencies,
 					]);
@@ -305,16 +313,19 @@ export function neon({
 				return session.restart;
 			};
 
+			const followFiles = () => {
+				if (!haveChanged(session.tried)) return;
+				void stopAfterCheckout();
+				void server.restart();
+			};
 			server.watcher.add(paths);
+			server.watcher.once("ready", followFiles);
 			server.watcher.on("all", (_, path) => {
-				// The watcher also reports files that were written just before the server started.
-				if (
-					paths.includes(path) &&
-					(session.isStopped || haveChanged(project.files))
-				) {
-					void stopAfterCheckout();
-					void server.restart();
-				}
+				if (!paths.includes(path)) return;
+				followFiles();
+				// The watcher drops a change that comes within 50 ms of another one.
+				clearTimeout(recheck);
+				recheck = setTimeout(followFiles, 100);
 			});
 
 			if (config.appType !== "spa" || !hasFrontend(project)) return;
@@ -327,6 +338,7 @@ export function neon({
 		async closeBundle() {
 			const functions = byEnvironment.get(this.environment);
 			if (!functions) return;
+			clearTimeout(recheck);
 			openWithStart.delete(functions);
 			await functions.close();
 		},

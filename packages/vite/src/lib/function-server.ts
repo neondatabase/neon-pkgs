@@ -43,6 +43,7 @@ export class FunctionServer {
 	#build: esbuild.BuildContext | undefined;
 	#closed = false;
 	#version: string | undefined;
+	#written: Promise<void> = Promise.resolve();
 	#onFirstRun = () => {};
 	readonly #firstRun = new Promise<void>((resolve) => {
 		this.#onFirstRun = resolve;
@@ -142,6 +143,8 @@ export class FunctionServer {
 			sourcemap: "linked",
 			write: false,
 		});
+		// `close` could not stop a build that did not exist yet.
+		if (this.#closed) return this.#build.dispose();
 		await this.#build.watch();
 		await firstBuild;
 		await this.#started();
@@ -170,6 +173,7 @@ export class FunctionServer {
 		// First, because a Function that is still loading has no socket yet.
 		await stop(this.#child);
 		await this.#socketPath;
+		await this.#written;
 		await rm(this.#outDir, { force: true, recursive: true });
 		if (this.#socketDir)
 			await rm(this.#socketDir, { force: true, recursive: true });
@@ -186,15 +190,12 @@ export class FunctionServer {
 			hash.update(name).update(contents);
 		}
 		const version = hash.digest("hex");
-		if (version === this.#version) return;
+		// After closing, the directory belongs to the Function that took over the port.
+		if (version === this.#version || this.#closed) return;
 		this.#version = version;
 
-		await rm(this.#outDir, { force: true, recursive: true });
-		for (const [name, contents] of Object.entries(files)) {
-			const path = join(this.#outDir, name);
-			await mkdir(dirname(path), { recursive: true });
-			await writeFile(path, contents);
-		}
+		this.#written = this.#write(files);
+		await this.#written;
 		const entry = "index.mjs" in files ? "index.mjs" : "index.js";
 		// Before the wait, because the running version may never finish loading.
 		void stop(this.#child);
@@ -203,6 +204,15 @@ export class FunctionServer {
 			return this.#closed ? undefined : this.#run(entry, variables);
 		});
 		this.#onFirstRun();
+	}
+
+	async #write(files: Record<string, Uint8Array>): Promise<void> {
+		await rm(this.#outDir, { force: true, recursive: true });
+		for (const [name, contents] of Object.entries(files)) {
+			const path = join(this.#outDir, name);
+			await mkdir(dirname(path), { recursive: true });
+			await writeFile(path, contents);
+		}
 	}
 
 	async #run(
