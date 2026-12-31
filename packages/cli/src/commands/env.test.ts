@@ -2142,6 +2142,39 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 		});
 	});
 
+	it("fails and leaves the file as it is when the Realtime change does not finish", async () => {
+		await pull(baseProps(new FakeNeonApi(enabled), cwd));
+		const before = readFileSync(file, "utf8");
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+		const api = new FakeNeonApi({
+			...enabled,
+			getProjectBranchRealtime: async () => ({
+				enabled: true,
+				pending: true,
+			}),
+		});
+		vi.stubEnv("NEON_REALTIME_POLL_INTERVAL_MS", "1");
+		vi.stubEnv("NEON_REALTIME_POLL_TIMEOUT_MS", "10");
+		try {
+			await expect(
+				pull(baseProps(api, cwd), { bundled: true }),
+			).rejects.toThrow("Timed out waiting for a Realtime change");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+
+		expect(readFileSync(file, "utf8")).toBe(before);
+	});
+
+	it("fills a variable that a pull of another branch left empty", async () => {
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+		writeFileSync(file, "NEON_AUTH_BASE_URL=\n");
+
+		await pull(baseProps(new FakeNeonApi(enabled), cwd), { bundled: true });
+
+		expect(readEnvFile(file).NEON_AUTH_BASE_URL).toBe(LIVE_AUTH.baseUrl);
+	});
+
 	it("removes them when neon.ts sets the service to false", async () => {
 		const api = new FakeNeonApi(enabled);
 		await pull(baseProps(api, cwd));

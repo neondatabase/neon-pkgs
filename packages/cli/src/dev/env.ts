@@ -19,10 +19,7 @@ import {
 	plan,
 	pullConfig,
 } from "@neon/config-runtime";
-import {
-	NEON_ENV_VAR_KEYS,
-	REALTIME_POLL_INTERVAL_MS,
-} from "@neon-internals/env-core/env";
+import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
 import { withoutOriginsFunction } from "@neon-internals/env-core/realtime-origins";
 import {
 	type CredentialOutcome,
@@ -46,6 +43,7 @@ import {
 	formatInstallCommand,
 	resolvePackageManager,
 } from "../utils/package_manager.js";
+import { realtimePoll } from "../utils/realtime_poll.js";
 import { StagingOnlyError } from "../utils/staging.js";
 
 export type DevEnvContext = {
@@ -621,19 +619,10 @@ const omittedServicesInUse = async (
 		enabled.push("data-api");
 	}
 	if (omitted("realtime", config.preview?.realtime)) {
-		const read = () =>
-			absentWhenUnavailable(
-				() => readRealtime(apiFor(ctx), projectId, branchId),
-				{ enabled: false, pending: false },
-			);
-		let realtime = await read();
-		// It can be on its way off, and `fetchEnv` fails for a service that ends up disabled.
-		while (realtime.pending) {
-			await new Promise((resolve) =>
-				setTimeout(resolve, REALTIME_POLL_INTERVAL_MS),
-			);
-			realtime = await read();
-		}
+		const realtime = await absentWhenUnavailable(
+			() => readSettledRealtime(apiFor(ctx), projectId, branchId),
+			{ enabled: false, pending: false },
+		);
 		if (realtime.enabled) enabled.push("realtime");
 	}
 	if (omitted("ai-gateway", authoredAiGateway(config))) {
@@ -975,6 +964,27 @@ const readRealtime = async (
 		);
 	}
 	return await getRealtime.call(api, projectId, branchId);
+};
+
+/** A pending change can turn Realtime off, and `fetchEnv` fails when it does. */
+const readSettledRealtime = async (
+	api: NeonApi,
+	projectId: string,
+	branchId: string,
+): Promise<NeonRealtimeSnapshot> => {
+	const { intervalMs, timeoutMs } = realtimePoll();
+	const deadline = Date.now() + timeoutMs;
+	let realtime = await readRealtime(api, projectId, branchId);
+	while (realtime.pending) {
+		if (Date.now() >= deadline) {
+			throw new Error(
+				`Timed out waiting for a Realtime change on branch ${branchId}. It may still be in progress.`,
+			);
+		}
+		await new Promise((resolve) => setTimeout(resolve, intervalMs));
+		realtime = await readRealtime(api, projectId, branchId);
+	}
+	return realtime;
 };
 
 /** Neon's default database, and the one `fetchEnv` prefers when a branch has several. */

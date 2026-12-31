@@ -727,7 +727,7 @@ function requiredValue<T>(value: T | null, description: string): T {
 	return value;
 }
 
-export const REALTIME_POLL_INTERVAL_MS = 1_000;
+const REALTIME_POLL_INTERVAL_MS = 1_000;
 
 /**
  * Wait for asynchronous Realtime provisioning/rotation before reading its secret. The

@@ -449,7 +449,7 @@ export const pull = async (
 			? { secretServices: bundledSecretServices(existingEnv) }
 			: {}),
 		keysInUse: NEON_OWNED_ENV_KEYS.filter((key) =>
-			targets.some((target) => target.env[key]),
+			targets.some((target) => target.env[key] !== undefined),
 		),
 		...(props.envKeys !== undefined ? { envKeys: props.envKeys } : {}),
 		...(opts.implyAiGateway ? { implyAiGateway: true } : {}),
