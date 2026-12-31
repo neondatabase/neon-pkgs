@@ -52,7 +52,7 @@ neon({ setupCommand: "npm run setup" });
 
 - **Ports:** the first free one from 8787 up, or the Function's `dev.port`.
 - **Variables:** what `.env` and `.env.local` set, the Function's `env` in `neon.ts`, and `APP_ORIGIN`, the origin that Vite serves. Use `APP_ORIGIN` as the allowed CORS origin.
-- **Reload:** a Function restarts when its code changes. Requests that arrive in the meantime wait. A change to `neon.ts`, `.neon` or a dotenv file restarts Vite. So a running server follows `neon checkout`. When it can't start on the new branch, because variables are missing for example, it stops the Functions instead of answering from the old one.
+- **Reload:** a Function restarts when its code changes. Requests that arrive in the meantime wait. A change to `neon.ts`, `.neon` or a dotenv file restarts Vite. So a running server follows `neon checkout`, within half a second. When it can't start on the new branch, because variables are missing for example, it stops the Functions instead of answering from the old one.
 - **Hosts:** the Functions follow Vite's [`server.allowedHosts`](https://vite.dev/config/server-options#server-allowedhosts). Add the host of a tunnel there.
 - **HTTPS:** with `server.https`, the Functions use the same certificate, from file paths or content.
 
