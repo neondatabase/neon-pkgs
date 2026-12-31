@@ -1720,7 +1720,7 @@ function assertUnchanged(
 		) {
 			throw new PlatformError(
 				ErrorCode.Conflict,
-				`Function "${slug}" ${current ? "changed" : "was deleted"} during apply. Review the plan before applying again.`,
+				`Function "${slug}" ${current ? "changed" : "was deleted"} during the deploy. Run \`neon config plan\` to review the current state, then deploy again.`,
 			);
 		}
 	}
