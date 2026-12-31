@@ -374,6 +374,30 @@ describe.sequential("e2e — @neon/tools custom tools", () => {
 		);
 	});
 
+	it("projects.list without a limit reads the org in pages of 100", async () => {
+		const listRequests: string[] = [];
+		const recorded = createNeonTools({
+			apiKey: requireApiKey(),
+			baseUrl: configuredBaseUrl(),
+			fetch: async (input, init) => {
+				const request = new Request(input, init);
+				if (new URL(request.url).pathname.endsWith("/projects")) {
+					listRequests.push(request.url);
+				}
+				return fetch(request);
+			},
+			tools: ["projects.list"],
+		});
+
+		const { data } = await recorded["projects.list"].execute({
+			org_id: configuredOrgId(),
+		});
+
+		expect(data.map((project) => project.id)).toContain(projectId);
+		expect(listRequests[0]).toContain("limit=100");
+		expect(listRequests).toHaveLength(Math.ceil(data.length / 100) + 1);
+	});
+
 	it("resources.fetch rejects an id without a known prefix", async () => {
 		const failure = tools["resources.fetch"].execute({ id: "nope:123" });
 		await expect(failure).rejects.toBeInstanceOf(NeonClientError);
