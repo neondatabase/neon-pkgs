@@ -2,6 +2,7 @@ import type { ServerOptions } from "node:https";
 import { resolveFunctionEnv } from "@neon/config";
 import { NEON_DEV_FUNCTION_PORTS } from "@neon-internals/env-core/env";
 import type { Logger } from "vite";
+import { shellEnvironment } from "./dotenv-copies.js";
 import { FunctionServer } from "./function-server.js";
 import {
 	assertServedEnvironment,
@@ -17,6 +18,8 @@ export interface DevFunctions {
 	/** The same for a server on this computer, which may not trust the certificate. */
 	serverOrigins: Record<string, string>;
 	start: (appOrigin: string) => Promise<void>;
+	/** Ends the Functions, and keeps their ports. */
+	stop: () => Promise<void>;
 	close: () => Promise<void>;
 }
 
@@ -52,7 +55,7 @@ export async function openDevFunctions(
 	const ports: Record<string, number> = {};
 	const servers: FunctionServer[] = [];
 	const close = async () => {
-		await Promise.all(servers.splice(0).map((server) => server.close()));
+		await Promise.all(servers.map((server) => server.close()));
 	};
 	const reserved = new Set(served.flatMap(({ dev }) => dev?.port ?? []));
 	try {
@@ -100,13 +103,16 @@ export async function openDevFunctions(
 				`http://localhost:${port}`,
 			]),
 		),
+		async stop() {
+			await Promise.all(servers.map((server) => server.stop()));
+		},
 		close,
 		async start(appOrigin) {
 			await Promise.all(
 				servers.map((server) =>
 					server.start({
 						...project.dotenv,
-						...process.env,
+						...shellEnvironment(),
 						...variables,
 						...server.fn.env,
 						...resolveFunctionEnv(server.fn.envVars, "development")

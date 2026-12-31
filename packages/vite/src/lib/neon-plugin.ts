@@ -10,16 +10,22 @@ import type {
 import { browserModules } from "./browser-modules.js";
 import { type BrowserUrls, buildUrls } from "./build-urls.js";
 import { checkServer } from "./check-server.js";
+import { removeCopies, restoreCopies, watchCopies } from "./dotenv-copies.js";
 import { writeFrontendFunction } from "./frontend-function.js";
 import { isPageRequest } from "./is-page-request.js";
 import { type DevFunctions, openDevFunctions } from "./open-dev-functions.js";
 import {
+	assertOwnVariables,
 	assertTestEnvironment,
+	environmentOf,
+	type Files,
 	FRONTEND_FUNCTION,
 	hasFrontend,
+	hasLeftBranch,
+	haveChanged,
 	loadProject,
 	type Project,
-	readFile,
+	readFiles,
 } from "./project.js";
 import { allowedHostsOf } from "./public-server.js";
 import { readHttps } from "./read-https.js";
@@ -52,8 +58,27 @@ export interface NeonOptions {
 	setupCommand?: string;
 }
 
-/** The Functions of the server that is restarting. The new server takes over their ports. */
-const restarting = new AsyncLocalStorage<DevFunctions>();
+/** What a dev server and the ones that replace it on a restart share. */
+interface Session {
+	/** Of the server that runs now. The next one takes over their ports. */
+	functions: DevFunctions;
+	/** What the server that runs now was made from. */
+	project: Project;
+	/** The files as the last start or restart found them, also when it failed. */
+	tried: Files;
+	/** Whether the Functions are closed until a restart works. */
+	isStopped: boolean;
+	restart?: Promise<void>;
+}
+
+const restarting = new AsyncLocalStorage<Session>();
+
+/** Of every app with Start in this process. They share the environment that Start fills. */
+const openWithStart = new Set<DevFunctions>();
+
+/** Whether the pages of an app other than the one with `own` need what Start copied. */
+const areCopiesShared = (own: DevFunctions | undefined) =>
+	[...openWithStart].some((functions) => functions !== own);
 
 /**
  * Serves every Function in the closest `neon.ts` on its own localhost port, gives the browser
@@ -65,6 +90,7 @@ export function neon({
 	api = "shared/api.ts",
 	setupCommand,
 }: NeonOptions = {}): Plugin[] {
+	let noteCopies = () => {};
 	let config: ResolvedConfig;
 	let project: Project;
 	let functionUrls: () => Promise<BrowserUrls>;
@@ -75,7 +101,10 @@ export function neon({
 	const hasApi = () => project.functions.some(({ slug }) => slug === "api");
 	/** The browser files of a Start app, whose server is built after them. */
 	let browserFiles: { directory: string; hashed: Set<string> } | undefined;
-	const byEnvironment = new WeakMap<object, DevFunctions>();
+	const byEnvironment = new WeakMap<
+		object,
+		{ functions: DevFunctions; polling?: NodeJS.Timeout }
+	>();
 	const modules = () =>
 		browserModules({
 			api: () => ({ name: api, path: resolve(project.dir, api) }),
@@ -94,6 +123,7 @@ export function neon({
 	): Promise<EnvironmentOptions> => {
 		const inWeb = hasFrontend(
 			await loadProject(resolve(user.root ?? process.cwd()), {
+				keepsCopies: areCopiesShared(undefined),
 				setupCommand,
 			}),
 		);
@@ -130,7 +160,14 @@ export function neon({
 
 		async configResolved(resolved) {
 			config = resolved;
-			project = await loadProject(config.root, { setupCommand });
+			// Start has copied them by now, because its plugins run first.
+			noteCopies();
+			const session = restarting.getStore();
+			project = await loadProject(config.root, {
+				keepsCopies: areCopiesShared(session?.functions),
+				setupCommand,
+			});
+			if (session) assertOwnVariables(project, session.project);
 			// Pages and workers load the module separately.
 			let urls: BrowserUrls | undefined;
 			functionUrls = async () => {
@@ -176,17 +213,27 @@ export function neon({
 			const functions = await openDevFunctions(project, {
 				allowedHosts: allowedHostsOf(config.server),
 				logger: config.logger,
-				previous: restarting.getStore(),
+				previous: restarting.getStore()?.functions,
 				tls: await readHttps(config.server.https),
 			});
+			if (isStart()) openWithStart.add(functions);
+			const running = {
+				functions,
+				project,
+				tried: project.files,
+				isStopped: false,
+			};
+			const session: Session = Object.assign(
+				restarting.getStore() ?? running,
+				running,
+			);
 			onOpen(functions);
 			if (project.usesProcessEnv) {
-				const { NEON_BRANCH, NEON_BRANCH_ID } = process.env;
+				const { NEON_BRANCH, NEON_BRANCH_ID } = environmentOf(project);
 				config.logger.info(
 					`[neon] NEON_ENV_SOURCE is "process", so the Functions use branch ${NEON_BRANCH} (${NEON_BRANCH_ID}) from the environment.`,
 				);
 			}
-			byEnvironment.set(server.environments.client, functions);
 
 			const listen = server.listen.bind(server);
 			server.listen = async (...args) => {
@@ -194,6 +241,13 @@ export function neon({
 				const urls = listening.resolvedUrls;
 				const url = urls?.local[0] ?? urls?.network[0];
 				if (url === undefined) throw new Error("Vite reported no URL");
+				// After a checkout in the meantime, which the watcher doesn't report.
+				if (hasLeftBranch(project)) {
+					session.isStopped = true;
+					// A restart that is under way goes on with the new branch by itself.
+					if (!restarting.getStore()) void server.restart();
+					return listening;
+				}
 				await functions.start(new URL(url).origin);
 				return listening;
 			};
@@ -209,17 +263,76 @@ export function neon({
 			};
 
 			const restart = server.restart.bind(server);
-			server.restart = (...args) =>
-				restarting.run(functions, () => restart(...args));
+			/** The old Functions would still write to the branch that somebody just left. */
+			const stopAfterCheckout = async () => {
+				if (!hasLeftBranch(session.project)) return;
+				session.isStopped = true;
+				await session.functions.stop();
+			};
+			/** Whether a new server took over. Vite keeps this one when the new one fails. */
+			const replaceServer = async (forceOptimize?: boolean) => {
+				const { config: before } = server;
+				await stopAfterCheckout();
+				// The pages of another app need them. Then a switch is refused.
+				const areShared = areCopiesShared(session.functions);
+				const copies = areShared ? {} : removeCopies();
+				await restarting.run(session, () => restart(forceOptimize));
+				if (server.config !== before) return true;
+				if (!areShared) removeCopies(); // Of the server that failed.
+				restoreCopies(copies);
+				await stopAfterCheckout();
+				if (session.isStopped) {
+					config.logger.error(
+						"[neon] The Functions are stopped, because .neon changed and they use the branch that was linked before. They start again once the error above is fixed.",
+					);
+				}
+				return false;
+			};
+			const paths = Object.keys(project.files);
+			const replaceUntilCurrent = async (forceOptimize?: boolean) => {
+				let tried: Files;
+				let isReplaced: boolean;
+				do {
+					session.tried = readFiles(paths);
+					tried = {
+						...readFiles(config.configFileDependencies),
+						...session.tried,
+					};
+					isReplaced = await replaceServer(forceOptimize);
+					// A file can change after the new server read it and before it watches it.
+				} while (
+					haveChanged(tried) ||
+					(isReplaced &&
+						(session.isStopped ||
+							haveChanged(session.project.files)))
+				);
+			};
+			server.restart = (forceOptimize) => {
+				session.restart ??= replaceUntilCurrent(forceOptimize).finally(
+					() => {
+						session.restart = undefined;
+					},
+				);
+				return session.restart;
+			};
 
-			const { files } = project;
-			const paths = Object.keys(files);
+			const followFiles = () => {
+				if (!haveChanged(session.tried)) return;
+				void stopAfterCheckout();
+				void server.restart();
+			};
 			server.watcher.add(paths);
 			server.watcher.on("all", (_, path) => {
-				// The watcher also reports files that were written just before the server started.
-				if (paths.includes(path) && readFile(path) !== files[path]) {
-					void server.restart();
-				}
+				if (paths.includes(path)) followFiles();
+			});
+			// The watcher misses a change while it starts, and one within 50 ms of another.
+			const polling =
+				config.server.watch === null
+					? undefined
+					: setInterval(followFiles, 500).unref();
+			byEnvironment.set(server.environments.client, {
+				functions,
+				polling,
 			});
 
 			if (config.appType !== "spa" || !hasFrontend(project)) return;
@@ -230,7 +343,12 @@ export function neon({
 		},
 
 		async closeBundle() {
-			await byEnvironment.get(this.environment)?.close();
+			const running = byEnvironment.get(this.environment);
+			if (!running) return;
+			const { functions, polling } = running;
+			clearInterval(polling);
+			openWithStart.delete(functions);
+			await functions.close();
 		},
 
 		writeBundle: {
@@ -288,6 +406,13 @@ export function neon({
 	};
 	const start: Plugin = {
 		name: "neon:start",
+		config: {
+			order: "pre",
+			handler: async ({ plugins, root }, { mode }) => {
+				if (!(await willUseStart(plugins))) return;
+				noteCopies = watchCopies(mode, resolve(root ?? process.cwd()));
+			},
+		},
 		configureServer: {
 			// Start, or the plugin of a host, answers every request that reaches it.
 			order: "pre",

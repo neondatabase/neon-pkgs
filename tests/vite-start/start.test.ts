@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
 	cp,
@@ -10,9 +10,12 @@ import {
 } from "node:fs/promises";
 import { type IncomingMessage, request } from "node:http";
 import { connect } from "node:http2";
-import { join } from "node:path";
+import { createRequire } from "node:module";
+import { createServer as createNetServer } from "node:net";
+import { dirname, join } from "node:path";
 import { text } from "node:stream/consumers";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { gunzipSync } from "node:zlib";
 import { type NeonOptions, neon } from "@neon/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
@@ -34,20 +37,37 @@ const branch = {
 };
 const API = `https://${branch.NEON_BRANCH_ID}-api${branch.NEON_FUNCTION_HOST_SUFFIX}`;
 
+const otherBranch = {
+	DATABASE_URL: "postgres://user:pass@other.example.com/neondb",
+	DATABASE_URL_UNPOOLED: "postgres://user:pass@other-direct.example.com/db",
+	NEON_BRANCH: "other",
+	NEON_BRANCH_ID: "br-other-1",
+	NEON_FUNCTION_HOST_SUFFIX: branch.NEON_FUNCTION_HOST_SUFFIX,
+};
+
+const writeDotenv = (
+	root: string,
+	variables: Record<string, string>,
+	name = ".env.local",
+) =>
+	writeFile(
+		join(root, name),
+		Object.entries(variables)
+			.map(([key, value]) => `${key}="${value}"\n`)
+			.join(""),
+	);
+
+const link = (root: string, name: string, projectId = "project-1") =>
+	writeFile(join(root, ".neon"), JSON.stringify({ projectId, branch: name }));
+
 async function copyFixture() {
 	const root = await mkdtemp(join(import.meta.dirname, "tmp-"));
 	onTestFinished(() =>
 		rm(root, { force: true, maxRetries: 10, recursive: true }),
 	);
 	await cp(join(import.meta.dirname, "fixture"), root, { recursive: true });
-	const variables = Object.entries(branch).map(
-		(pair) => `${pair[0]}="${pair[1]}"`,
-	);
-	await writeFile(join(root, ".env.local"), variables.join("\n"));
-	await writeFile(
-		join(root, ".neon"),
-		JSON.stringify({ projectId: "project-1", branch: "dev" }),
-	);
+	await writeDotenv(root, branch);
+	await link(root, "dev");
 	return root;
 }
 
@@ -57,6 +77,8 @@ const viteConfig = (root: string, options?: NeonOptions): InlineConfig => ({
 	logLevel: "silent",
 	plugins: [tanstackStart({ srcDirectory: "web" }), react(), neon(options)],
 	root,
+	// Vite would restart for the dotenv file of the fixture, which was written just now.
+	server: { watch: null },
 });
 
 const build = async (
@@ -704,4 +726,447 @@ export const Route = createFileRoute("/browser")({
 	const failed = await get("/browser");
 	expect(failed.head).toMatchObject({ ":status": 500, "x-page": "browser" });
 	expect(failed.body).toContain("window is not defined.</p>");
+});
+
+/** An app whose Function, page and test all tell which variables they have. */
+async function copyEnvironmentFixture() {
+	const root = await copyFixture();
+	const files = {
+		"vite.config.ts": `import { neon } from "@neon/vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+import react from "@vitejs/plugin-react";
+import { loadEnv } from "vite";
+const inConfig = loadEnv("production", import.meta.dirname, "NEON_").NEON_BRANCH;
+export default {
+	define: { "globalThis.inConfig": JSON.stringify(inConfig) },
+	plugins: [tanstackStart({ srcDirectory: "web" }), react(), neon()],
+	test: { include: ["verify.test.ts"], env: loadEnv("test", import.meta.dirname, "") },
+};
+`,
+		"functions/api.ts": `export default { fetch: () => Response.json({ database: process.env.DATABASE_URL, own: process.env.OWN }) };
+`,
+		"web/routes/environment.tsx": `import { createFileRoute } from "@tanstack/react-router";
+export const Route = createFileRoute("/environment")({
+	component: () => <h1>{\`\${globalThis.inConfig} \${globalThis.process?.env.OWN}\`}</h1>,
+});
+`,
+		"verify.test.ts": `import { test } from "vitest";
+test("writes", () => console.log("the test uses", process.env.DATABASE_URL));
+`,
+	};
+	for (const [name, content] of Object.entries(files)) {
+		await writeFile(join(root, name), content);
+	}
+	// Another dev server on this computer could take the usual port during a restart.
+	const free = createNetServer().listen(0, "127.0.0.1");
+	await once(free, "listening");
+	const address = free.address();
+	const port = typeof address === "object" ? address?.port : undefined;
+	await promisify(free.close.bind(free))();
+	const config = join(root, "neon.ts");
+	await writeFile(
+		config,
+		(await readFile(config, "utf8")).replace(
+			'source: "functions/api.ts"',
+			`source: "functions/api.ts", dev: { port: ${port} }`,
+		),
+	);
+	return root;
+}
+
+const binary = (name: "vite" | "vitest", path: string) =>
+	join(
+		dirname(createRequire(import.meta.url).resolve(`${name}/package.json`)),
+		path,
+	);
+
+/** What a shell exports, without what Start copied into the environment of these tests. */
+const shell = (variables: Record<string, string>) => {
+	const { PATH, HOME } = process.env;
+	return { PATH, HOME, NO_COLOR: "1", ...variables };
+};
+
+function run(
+	root: string,
+	args: string[],
+	variables: Record<string, string> = {},
+) {
+	const { stdout, stderr } = spawnSync(process.execPath, args, {
+		cwd: root,
+		encoding: "utf8",
+		env: shell(variables),
+	});
+	return stdout + stderr;
+}
+
+/** Runs `vite` as `npm run dev` does, from a shell that exported `variables`. */
+async function runDev(root: string, variables: Record<string, string> = {}) {
+	const child = spawn(
+		process.execPath,
+		[binary("vite", "bin/vite.js"), "--port", "0"],
+		{ cwd: root, env: shell(variables) },
+	);
+	onTestFinished(async () => {
+		if (child.exitCode !== null) return;
+		child.kill();
+		await once(child, "exit");
+	});
+	let output = "";
+	for (const stream of [child.stdout, child.stderr]) {
+		stream.on("data", (data: Buffer) => {
+			output += data.toString();
+		});
+	}
+	await vi.waitFor(() => {
+		if (child.exitCode === null) expect(output).toContain("api is on");
+	}, patiently);
+	const url = (pattern: RegExp) => pattern.exec(output)?.[1] ?? "";
+	return {
+		apiPort: () => Number(new URL(url(/api is on (\S+)/)).port),
+		output: () => output,
+		readApi: async (): Promise<unknown> =>
+			(await fetch(url(/api is on (\S+)/))).json(),
+		readPage: async () => {
+			const page = new URL("/environment", url(/Local: +(\S+)/));
+			return /<h1>(.*?)<\/h1>/.exec(
+				await (await fetch(page)).text(),
+			)?.[1];
+		},
+	};
+}
+
+const patiently = { timeout: 15_000, interval: 100 };
+
+test("a running dev server moves to the branch that is checked out, and never answers from the old one", async () => {
+	const root = await copyEnvironmentFixture();
+	await writeDotenv(root, { ...branch, OWN: "first" });
+	const { apiPort, output, readApi, readPage } = await runDev(root);
+	expect(await readApi()).toEqual({
+		database: branch.DATABASE_URL,
+		own: "first",
+	});
+	expect(await readPage()).toBe("dev first");
+
+	// `neon checkout` links the branch before the variables are there.
+	await link(root, "other");
+	await vi.waitFor(async () => {
+		await expect(readApi()).rejects.toThrow();
+	}, patiently);
+	await vi.waitFor(() => {
+		expect(output()).toContain("belong to branch dev");
+		expect(output()).toContain("The Functions are stopped");
+	}, patiently);
+
+	// Another app must not get the requests of a page that is still open.
+	const other = createNetServer().listen(apiPort(), "127.0.0.1");
+	const [error] = await once(other, "error");
+	expect(error).toMatchObject({ code: "EADDRINUSE" });
+
+	// Back to the branch that the server was started with, whose variables are still there.
+	await link(root, "dev");
+	await vi.waitFor(async () => {
+		expect(await readApi()).toMatchObject({ own: "first" });
+	}, patiently);
+
+	await link(root, "other");
+	await writeDotenv(root, { ...otherBranch, OWN: "second" });
+	await vi.waitFor(async () => {
+		expect(await readApi()).toEqual({
+			database: otherBranch.DATABASE_URL,
+			own: "second",
+		});
+		expect(await readPage()).toBe("other second");
+	}, patiently);
+
+	// Back, with both files at once.
+	await Promise.all([
+		link(root, "dev"),
+		writeDotenv(root, { ...branch, OWN: "third" }),
+	]);
+	await vi.waitFor(async () => {
+		expect(await readApi()).toEqual({
+			database: branch.DATABASE_URL,
+			own: "third",
+		});
+	}, patiently);
+	expect(output()).not.toContain("environment overrides");
+});
+
+test("a checkout stops the old branch at once, and one during the restart isn't lost", async () => {
+	const root = await copyEnvironmentFixture();
+	const config = join(root, "neon.ts");
+	const { output, readApi, readPage } = await runDev(root);
+	const slow = `await new Promise((done) => setTimeout(done, 3000));\n${await readFile(config, "utf8")}`;
+	await writeFile(config, slow);
+	await vi.waitFor(async () => {
+		expect(output()).toContain("server restarted");
+		expect(await readApi()).toMatchObject({
+			database: branch.DATABASE_URL,
+		});
+	}, patiently);
+
+	await writeDotenv(root, otherBranch);
+	await link(root, "other");
+	await vi.waitFor(() => expect(readApi()).rejects.toThrow(), {
+		timeout: 1500,
+		interval: 50,
+	});
+	// The new server has read the files by now, and still evaluates neon.ts.
+	await new Promise((done) => setTimeout(done, 1000));
+	const third = { ...otherBranch, NEON_BRANCH: "third", OWN: "third" };
+	await writeDotenv(root, third);
+	await link(root, "third");
+	await vi.waitFor(async () => {
+		expect(await readApi()).toMatchObject({ own: "third" });
+		expect(await readPage()).toBe("third third");
+	}, patiently);
+
+	// The same, but the last branch can't start. Then none may answer.
+	await writeDotenv(root, branch);
+	await link(root, "dev");
+	await new Promise((done) => setTimeout(done, 1500));
+	await link(root, "fourth");
+	await vi.waitFor(() => {
+		expect(output()).toContain("the linked branch is fourth");
+		expect(output()).toContain("The Functions are stopped");
+	}, patiently);
+	for (let i = 0; i < 10; i++) {
+		await expect(readApi()).rejects.toThrow();
+		await new Promise((done) => setTimeout(done, 100));
+	}
+	await link(root, "dev");
+	await vi.waitFor(async () => {
+		expect(await readApi()).toMatchObject({
+			database: branch.DATABASE_URL,
+		});
+	}, patiently);
+}, 60_000);
+
+/** Makes `neon.ts` take a while, and returns how to wait until it is being evaluated. */
+async function slowDown(root: string) {
+	const config = join(root, "neon.ts");
+	const marker = join(root, "evaluating");
+	await writeFile(
+		config,
+		`import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(marker)}, "");
+await new Promise((done) => setTimeout(done, 3000));
+${await readFile(config, "utf8")}`,
+	);
+	return () => vi.waitFor(() => readFile(marker), patiently);
+}
+
+test("a checkout while neon.ts is evaluated for another change stops the old branch at once", async () => {
+	const root = await copyEnvironmentFixture();
+	const { readApi } = await runDev(root);
+	expect(await readApi()).toEqual({ database: branch.DATABASE_URL });
+	const isEvaluated = await slowDown(root);
+	await isEvaluated();
+	await writeDotenv(root, otherBranch);
+	await link(root, "other");
+	await vi.waitFor(() => expect(readApi()).rejects.toThrow(), {
+		timeout: 1500,
+		interval: 50,
+	});
+	await vi.waitFor(async () => {
+		expect(await readApi()).toEqual({ database: otherBranch.DATABASE_URL });
+	}, patiently);
+}, 30_000);
+
+test("a checkout while the dev server starts isn't missed", async () => {
+	const root = await copyEnvironmentFixture();
+	const isEvaluated = await slowDown(root);
+	const starting = runDev(root);
+	await isEvaluated();
+	await writeDotenv(root, otherBranch);
+	await link(root, "other");
+	const { readApi } = await starting;
+	await vi.waitFor(async () => {
+		expect(await readApi()).toEqual({ database: otherBranch.DATABASE_URL });
+	}, patiently);
+}, 30_000);
+
+test("a checkout of another project needs its variables, also when the branch has the same name", async () => {
+	const root = await copyEnvironmentFixture();
+	const { output, readApi } = await runDev(root);
+	expect(await readApi()).toEqual({ database: branch.DATABASE_URL });
+	await link(root, "dev", "project-2");
+	await vi.waitFor(() => {
+		expect(output()).toContain("belong to the project that was linked");
+		expect(output()).toContain("The Functions are stopped");
+	}, patiently);
+	await expect(readApi()).rejects.toThrow();
+	await writeDotenv(root, { ...otherBranch, NEON_BRANCH: "dev" });
+	await vi.waitFor(async () => {
+		expect(await readApi()).toEqual({ database: otherBranch.DATABASE_URL });
+	}, patiently);
+}, 30_000);
+
+test("the same when only the shell has the variables", async () => {
+	const root = await copyEnvironmentFixture();
+	await rm(join(root, ".env.local"));
+	const { output, readApi } = await runDev(root, branch);
+	expect(await readApi()).toEqual({ database: branch.DATABASE_URL });
+	await link(root, "dev", "project-2");
+	await vi.waitFor(() => {
+		expect(output()).toContain("belong to the project that was linked");
+		expect(output()).toContain("The Functions are stopped");
+	}, patiently);
+	await expect(readApi()).rejects.toThrow();
+}, 30_000);
+
+test("a variable that the shell exported still stops a branch switch", async () => {
+	const root = await copyEnvironmentFixture();
+	const { DATABASE_URL } = branch;
+	const { output, readApi } = await runDev(root, { DATABASE_URL });
+	await link(root, "other");
+	await writeDotenv(root, otherBranch);
+	await vi.waitFor(async () => {
+		expect(output()).toContain("Your environment overrides DATABASE_URL");
+		await expect(readApi()).rejects.toThrow();
+	}, patiently);
+});
+
+test("a dotenv file that breaks a restart leaves the server as it was", async () => {
+	const root = await copyEnvironmentFixture();
+	await writeDotenv(root, { ...branch, OWN: "first" });
+	const { output, readApi, readPage } = await runDev(root);
+	await writeDotenv(root, { OWN: "second" });
+	await vi.waitFor(() => {
+		expect(output()).toContain("server restart failed");
+	}, patiently);
+	expect(await readApi()).toEqual({
+		database: branch.DATABASE_URL,
+		own: "first",
+	});
+	expect(await readPage()).toBe("dev first");
+});
+
+test("NEON_ENV_SOURCE=process names what Start would fill in from a dotenv file", async () => {
+	const root = await copyEnvironmentFixture();
+	const { DATABASE_URL, ...rest } = otherBranch;
+	const variables = { ...rest, NEON_ENV_SOURCE: "process" };
+	const missing = await runDev(root, variables);
+	expect(missing.output()).toContain(
+		"the environment does not set DATABASE_URL.",
+	);
+
+	const { readApi } = await runDev(root, { ...variables, DATABASE_URL });
+	expect(await readApi()).toEqual({ database: DATABASE_URL });
+
+	const { NEON_BRANCH_ID: _, ...incomplete } = variables;
+	expect(
+		run(root, [binary("vite", "bin/vite.js"), "build"], incomplete),
+	).toContain("the environment does not set NEON_BRANCH_ID.");
+
+	const config = join(root, "neon.ts");
+	const source = await readFile(config, "utf8");
+	await writeFile(
+		config,
+		source.replace(
+			"defineConfig({",
+			"defineConfig({ branch: ({ name }) => ({ functions: { web: { customDomains: [name + '.example.com'] } } }),",
+		),
+	);
+	const { NEON_BRANCH: __, ...unnamed } = { ...variables, DATABASE_URL };
+	expect(
+		run(root, [binary("vite", "bin/vite.js"), "build"], unnamed),
+	).toContain("Set NEON_BRANCH to the name of the branch");
+});
+
+test("a second app in the same process is refused when its branch is another one", async () => {
+	const first = await startApp(await copyFixture());
+	const root = await copyFixture();
+	await writeDotenv(root, otherBranch);
+	await link(root, "other");
+	const isEvaluated = await slowDown(root);
+	const refused = expect(createServer(viteConfig(root))).rejects.toThrow(
+		"from another app that this process serves",
+	);
+	await isEvaluated();
+	expect(process.env.DATABASE_URL).toBe(branch.DATABASE_URL);
+	await refused;
+
+	// Nor does a build change what the pages of the first one read.
+	await rm(join(root, "evaluating"));
+	const built = expect(
+		createBuilder(viteConfig(root)).then((builder) => builder.buildApp()),
+	).rejects.toThrow("from another app that this process serves");
+	await isEvaluated();
+	expect(process.env.DATABASE_URL).toBe(branch.DATABASE_URL);
+	await built;
+	expect((await first("/")).status).toBe(200);
+	expect(process.env.DATABASE_URL).toBe(branch.DATABASE_URL);
+
+	// Nor can it switch later, while the other one uses the old branch.
+	const second = await copyFixture();
+	const lines: string[] = [];
+	const customLogger = {
+		...createLogger("info"),
+		info: () => {},
+		error: (message: string) => void lines.push(message),
+	};
+	await listen({ ...viteConfig(second), customLogger, server: {} });
+	await writeDotenv(second, otherBranch);
+	await link(second, "other");
+	await vi.waitFor(() => {
+		expect(lines.join("\n")).toContain("The Functions are stopped");
+	}, patiently);
+	expect(process.env.DATABASE_URL).toBe(branch.DATABASE_URL);
+});
+
+test("tests never run on two branches, and can have a database of their own", async () => {
+	const root = await copyEnvironmentFixture();
+	const verify = (variables?: Record<string, string>) =>
+		run(root, [binary("vitest", "vitest.mjs"), "run"], variables);
+	expect(verify()).toContain(`the test uses ${branch.DATABASE_URL}`);
+
+	const { NEON_BRANCH_ID, DATABASE_URL } = otherBranch;
+	const mixed = verify({ NEON_BRANCH_ID });
+	expect(mixed).not.toContain("the test uses");
+	expect(mixed).toContain("environment overrides NEON_BRANCH_ID");
+	expect(verify({ NEON_BRANCH_ID, NEON_ENV_SOURCE: "process" })).toContain(
+		"the environment does not set DATABASE_URL,",
+	);
+
+	// Vite replaces the name, so the value differs from the text of the file.
+	await writeDotenv(root, {
+		...branch,
+		DEV_DATABASE: branch.DATABASE_URL,
+		DATABASE_URL: "$DEV_DATABASE",
+	});
+	const { DATABASE_URL: _, ...incomplete } = otherBranch;
+	const filled = verify({ ...incomplete, NEON_ENV_SOURCE: "process" });
+	expect(filled).not.toContain("the test uses");
+	expect(filled).toContain("the environment does not set DATABASE_URL.");
+
+	await writeDotenv(root, {
+		...branch,
+		OTHER_DATABASE: DATABASE_URL,
+		DATABASE_URL: "$OTHER_DATABASE",
+	});
+	const replaced = verify();
+	expect(replaced).not.toContain("the test uses");
+	expect(replaced).toContain("would use another value of DATABASE_URL");
+
+	await writeDotenv(root, branch);
+	await writeDotenv(root, { DATABASE_URL }, ".env.test.local");
+	expect(verify()).toContain(`the test uses ${DATABASE_URL}`);
+});
+
+test("a Function gets the values of .env.local as they are, and no other dotenv file", async () => {
+	const root = await copyEnvironmentFixture();
+	await writeDotenv(root, { ...branch, OWN: "a$b" });
+	await writeDotenv(root, { OWN: "other" }, ".env.development");
+	const { readApi } = await runDev(root);
+	expect(await readApi()).toEqual({
+		database: branch.DATABASE_URL,
+		own: "a$b",
+	});
+
+	const { DATABASE_URL } = otherBranch;
+	await writeDotenv(root, { DATABASE_URL }, ".env.development");
+	expect((await runDev(root)).output()).toContain(
+		"would use another value of DATABASE_URL than the Functions",
+	);
 });

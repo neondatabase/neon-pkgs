@@ -184,6 +184,35 @@ test("changing neon.ts restarts Vite on the same ports, and closing stops every 
 	for (const url of urls) await expect(fetch(url)).rejects.toThrow();
 });
 
+test("after closing, or without a watcher, a changed file starts nothing", async () => {
+	const root = await copyFixture();
+	const path = join(root, "neon.ts");
+	const source = readFileSync(path, "utf8");
+	const wait = () => new Promise((done) => setTimeout(done, 1500));
+
+	const { lines, logger: customLogger } = collectLogs();
+	const unwatched = await createServer(
+		viteConfig(root, { customLogger, server: { watch: null } }),
+	);
+	onTestFinished(() => unwatched.close());
+	await unwatched.listen();
+	unwatched.printUrls();
+	const [, api] = /api is on (\S+)/.exec(lines.join("\n")) ?? [];
+	const url = `${api}/environment`;
+	await writeFile(path, source.replace("process.env.GREETING", '"Ben"'));
+	await wait();
+	expect(await json(url)).toMatchObject({ greeting: "hello, Ana" });
+	await unwatched.close();
+
+	const { client, server } = await startApp(root);
+	await server.restart();
+	await server.close();
+	await writeFile(path, source);
+	await wait();
+	await expect(fetch(client.functionUrl("api"))).rejects.toThrow();
+	expect(server.httpServer?.listening).toBe(false);
+});
+
 test("two servers of one project keep their own Functions", async () => {
 	const root = await copyFixture();
 	const first = await startApp(root);
@@ -381,6 +410,20 @@ test("NEON_ENV_SOURCE=process uses only the environment, whatever the files and 
 		ports: expect.any(String),
 	});
 	expect(lines.join("\n")).toContain("use branch other (br-other-1) from");
+});
+
+test("a variable that another plugin sets reaches the Functions, also after a restart", async () => {
+	const root = await copyFixture();
+	const greet = {
+		name: "greet",
+		config: () => stubEnvironment({ GREETING: "Ben" }),
+	};
+	const config = { plugins: [neon(), greet] };
+	const { client, server } = await startApp(root, config);
+	const url = `${client.functionUrl("api")}/environment`;
+	expect(await json(url)).toMatchObject({ greeting: "hello, Ben" });
+	await server.restart();
+	expect(await json(url)).toMatchObject({ greeting: "hello, Ben" });
 });
 
 test("NEON_ENV_SOURCE=process never fills a gap from a dotenv file", async () => {
