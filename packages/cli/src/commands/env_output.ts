@@ -158,7 +158,7 @@ export const formatPulledEnv = (
 		);
 	}
 	if (fresh.size > 0) {
-		lines.push("  * new credential value");
+		lines.push("  * value newly written to this file");
 	}
 	const credential = outcome.credential;
 	if (credential?.issued && credential.revoked.length > 0) {
