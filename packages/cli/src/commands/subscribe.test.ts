@@ -145,7 +145,6 @@ const realtimeEnv = {
 		NEON_REALTIME_URL: "wss://realtime.example/v1",
 		NEON_REALTIME_SECRET: "secret",
 	},
-	unreported: [],
 	credential: {
 		issued: false,
 		keys: [],

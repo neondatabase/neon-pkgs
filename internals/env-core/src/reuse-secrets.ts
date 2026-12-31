@@ -12,6 +12,7 @@ import {
 	credentialName,
 	defaultAiGatewayCredential,
 	defaultStorageCredential,
+	type FetchEnvKeysState,
 	type FetchEnvOptions,
 	type FunctionHostSuffixMode,
 	fetchEnvKeysState,
@@ -60,8 +61,8 @@ export interface ReusedBranchEnv {
 	vars: Record<string, string>;
 	/** What happened to the branch credential. */
 	credential: CredentialOutcome;
-	/** The `vars` the API returned empty. Those the env source has a value for carry that. */
-	unreported: string[];
+	/** See {@link FetchEnvKeysState}. The Auth URL in `vars` then comes from the env source. */
+	unreportedAuth?: FetchEnvKeysState["unreportedAuth"];
 }
 
 /** The branch credential's secrets as persisted in an env source. Empty string means absent. */
@@ -192,7 +193,8 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 			{ branch, desired },
 		);
 		return {
-			...preferPersisted(toEntries(fetched.env), source),
+			vars: preferPersisted(toEntries(fetched.env), source),
+			unreportedAuth: fetched.unreportedAuth,
 			credential: {
 				issued: false,
 				keys: [],
@@ -265,10 +267,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		{ branch, desired },
 	);
 
-	const { vars, unreported } = preferPersisted(
-		toEntries(fetched.env),
-		source,
-	);
+	const vars = preferPersisted(toEntries(fetched.env), source);
 	for (const key of keptSecretKeys) {
 		const value = source[key];
 		if (value !== undefined) vars[key] = value;
@@ -280,7 +279,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	if (!issued) {
 		return {
 			vars,
-			unreported,
+			unreportedAuth: fetched.unreportedAuth,
 			credential: {
 				issued: false,
 				keys: secretKeys,
@@ -318,7 +317,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 
 	return {
 		vars,
-		unreported,
+		unreportedAuth: fetched.unreportedAuth,
 		credential: {
 			issued: true,
 			keys: secretKeys,
@@ -352,14 +351,14 @@ function readPersistedSecrets(source: NodeJS.ProcessEnv): PersistedSecrets {
 function preferPersisted(
 	vars: Record<string, string>,
 	source: NodeJS.ProcessEnv,
-): Pick<ReusedBranchEnv, "vars" | "unreported"> {
+): Record<string, string> {
 	const out = { ...vars };
-	const unreported = Object.keys(out).filter((key) => out[key] === "");
-	for (const key of unreported) {
+	for (const [key, value] of Object.entries(out)) {
+		if (value !== "") continue;
 		const persisted = source[key];
 		if (persisted !== undefined && persisted !== "") out[key] = persisted;
 	}
-	return { vars: out, unreported };
+	return out;
 }
 
 /**

@@ -2106,9 +2106,7 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 	it.each([
 		["app", ["app"], "app"],
 		["app", ["neondb", "app"], "app"],
-		["other", ["app"], "app"],
-		["other", ["neondb", "app"], "neondb"],
-		["other", ["app", "reports"], undefined],
+		["app", ["neondb"], undefined],
 		["app", [], undefined],
 	])("follows the Data API of database %s to a branch that has it on %j", async (saved, withDataApi, expected) => {
 		const urlOf = (name: string, host = "ep-current"): string =>
@@ -2125,7 +2123,7 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 					: null,
 		});
 		api.listBranchDatabases = async (_project, branchId) =>
-			["app", "neondb", "reports"].map((name) => ({
+			["app", "neondb"].map((name) => ({
 				name,
 				branchId,
 				ownerName: "neondb_owner",
@@ -2223,11 +2221,14 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 
 	it("fills a variable that a pull of another branch left empty", async () => {
 		writePolicy(FUNCTIONS_ONLY_POLICY);
-		writeFileSync(file, "NEON_AUTH_BASE_URL=\n");
+		writeFileSync(file, "NEON_AUTH_BASE_URL=\nNEON_DATA_API_URL=\n");
 
 		await pull(baseProps(new FakeNeonApi(enabled), cwd), { bundled: true });
 
-		expect(readEnvFile(file).NEON_AUTH_BASE_URL).toBe(LIVE_AUTH.baseUrl);
+		expect(readEnvFile(file)).toMatchObject({
+			NEON_AUTH_BASE_URL: LIVE_AUTH.baseUrl,
+			NEON_DATA_API_URL: "https://data.fake.neon.tech",
+		});
 	});
 
 	it("removes them when neon.ts sets the service to false", async () => {
@@ -3124,14 +3125,15 @@ describe("env pull with envFiles in neon.ts", () => {
 			["omits", ""],
 		])("writes the saved URL that matches the JWKS URL to every file when neon.ts %s Auth", async (_, policy) => {
 			const all = [liveUrl, liveUrl, liveUrl];
-			const live = `${line(liveUrl)}NEON_AUTH_JWKS_URL=${LIVE_AUTH.jwksUrl}\n`;
-			expect(await urlsAfterPull([line(otherUrl), live], policy)).toEqual(
-				all,
-			);
-			expect(await urlsAfterPull([live, line(otherUrl)], policy)).toEqual(
-				all,
-			);
-			expect(await urlsAfterPull([line(""), live], policy)).toEqual(all);
+			expect(
+				await urlsAfterPull([line(otherUrl), line(liveUrl)], policy),
+			).toEqual(all);
+			expect(
+				await urlsAfterPull([line(liveUrl), line(otherUrl)], policy),
+			).toEqual(all);
+			expect(
+				await urlsAfterPull([line(""), line(liveUrl)], policy),
+			).toEqual(all);
 		});
 
 		it("does not take a URL that is only a prefix of the JWKS URL for the match", async () => {

@@ -429,7 +429,7 @@ export const pull = async (
 	// `env pull` is an explicit action, so it should error rather than write nothing.
 	const {
 		vars,
-		unreported,
+		unreportedAuth,
 		credential,
 		skipped,
 		withheld,
@@ -484,12 +484,12 @@ export const pull = async (
 		(undeployed ?? []).some((id) => id.startsWith("bucket:"));
 
 	const authUrlKey = NEON_ENV_VAR_KEYS.auth.baseUrl;
-	const savedAuthUrls = unreported.includes(authUrlKey)
-		? authUrlsFor(
-				targets.map((target) => target.env),
-				neonVars[NEON_ENV_VAR_KEYS.auth.jwksUrl],
-			)
-		: undefined;
+	const savedAuthUrls =
+		unreportedAuth &&
+		authUrlsFor(
+			targets.map((target) => target.env),
+			unreportedAuth.jwksUrl,
+		);
 
 	// Reconcile rather than blindly merge: write the branch's current Neon vars and prune any
 	// Neon-owned vars the branch no longer has (e.g. NEON_AUTH_* / NEON_DATA_API_* carried over
@@ -662,7 +662,7 @@ const layerTargetEnvs = (
  */
 const authUrlsFor = (
 	envs: readonly Record<string, string>[],
-	liveJwksUrl: string | undefined,
+	liveJwksUrl: string,
 ): (string | undefined)[] | undefined => {
 	const { baseUrl, jwksUrl } = NEON_ENV_VAR_KEYS.auth;
 	const saved = envs.map((env) => {
@@ -675,12 +675,10 @@ const authUrlsFor = (
 		};
 	});
 	if (saved.every(({ url }) => url === undefined)) return undefined;
-	const live = saved.find(
-		({ ownJwksUrl }) => ownJwksUrl && ownJwksUrl === liveJwksUrl,
-	);
+	const live = saved.find(({ ownJwksUrl }) => ownJwksUrl === liveJwksUrl);
 	return saved.map(({ url, ownJwksUrl, savedJwksUrl }) => {
 		if (live) return live.url;
-		return liveJwksUrl && ownJwksUrl === savedJwksUrl ? undefined : url;
+		return ownJwksUrl === savedJwksUrl ? undefined : url;
 	});
 };
 

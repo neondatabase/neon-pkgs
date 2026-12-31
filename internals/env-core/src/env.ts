@@ -854,6 +854,8 @@ export async function fetchEnvKeys(
 
 export type FetchEnvKeysState = {
 	env: ResolvedNeonEnv;
+	/** Set when the API reports no base URL for a requested Auth URL, as for older integrations. */
+	unreportedAuth?: { jwksUrl: string };
 };
 
 export type FetchEnvKeysOptions = FetchEnvOptions & {
@@ -1022,6 +1024,7 @@ export async function fetchEnvKeysState(
 		result.branch = branchEnv;
 	}
 
+	let unreportedAuth: FetchEnvKeysState["unreportedAuth"];
 	if (wantsAuth) {
 		if (!authSnapshot) {
 			throw new PlatformError(
@@ -1036,7 +1039,12 @@ export async function fetchEnvKeysState(
 			);
 		}
 		const auth: Partial<NeonAuthEnv> = {};
-		if (wants(K.auth.baseUrl)) auth.baseUrl = authSnapshot.baseUrl ?? "";
+		if (wants(K.auth.baseUrl)) {
+			auth.baseUrl = authSnapshot.baseUrl ?? "";
+			if (!authSnapshot.baseUrl) {
+				unreportedAuth = { jwksUrl: authSnapshot.jwksUrl };
+			}
+		}
 		if (wants(K.auth.jwksUrl)) auth.jwksUrl = authSnapshot.jwksUrl ?? "";
 		result.auth = auth;
 	}
@@ -1173,7 +1181,7 @@ export async function fetchEnvKeysState(
 		}
 	}
 
-	return { env: result };
+	return { env: result, ...(unreportedAuth ? { unreportedAuth } : {}) };
 }
 
 export type BranchPolicy = {
