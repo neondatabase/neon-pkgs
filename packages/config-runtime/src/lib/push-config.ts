@@ -47,6 +47,7 @@ import {
 	bundleDigest,
 	completedDeployment,
 	deploymentDigest,
+	forgetDeployments,
 	readDeployment,
 	recordDeployment,
 } from "./function-cache.js";
@@ -368,7 +369,9 @@ export async function pushConfig(
 	const cacheDir = options.functionCacheDir
 		? branchCacheDir(options.functionCacheDir, remoteProject.id, branch.id)
 		: undefined;
-	// Removing the last declaration can remove the entire functions block.
+	// Removing the last declaration can remove the entire functions block. Without a local record,
+	// such a policy looks like one that never had functions. Checking those too would warn about
+	// the functions of other apps on every deploy.
 	const checkFunctions =
 		authoredFunctions(config) !== undefined ||
 		(cacheDir !== undefined && existsSync(cacheDir));
@@ -552,6 +555,10 @@ export async function pushConfig(
 			step.kind === "enable-data-api" ||
 			step.kind === "disable-data-api",
 	);
+	// When a later step fails, the retry sees the service as unchanged and has to upload anyway.
+	if (!dryRun && cacheDir && injectedEnvChanges) {
+		await forgetDeployments(cacheDir);
+	}
 	const runStep = async (step: PlanStep, context: ApplyContext) => {
 		if (step.kind !== "deploy-function") {
 			return dryRun

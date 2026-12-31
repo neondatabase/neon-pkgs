@@ -1937,6 +1937,35 @@ describe("pushConfig", () => {
 			}
 		});
 
+		test("uploads on the retry when a deploy restored the Data API and then failed to bundle", async () => {
+			const { options, policy, dependency } = setup();
+			const { api, projectId, branchId } = options;
+			const config = defineConfig({
+				...policy(),
+				auth: true,
+				dataApi: true,
+			});
+			await apply(config, options);
+			await api.deleteProjectBranchDataApi(projectId, branchId, "neondb");
+			writeFileSync(dependency, "export default (");
+			await expect(apply(config, options)).rejects.toThrow(
+				/Failed to bundle/,
+			);
+			expect(
+				await api.getNeonDataApi(projectId, branchId, "neondb"),
+			).not.toBeNull();
+
+			writeFileSync(dependency, `export default "one";`);
+			expect(
+				(await plan(config, options)).applied.filter(
+					(change) => change.action !== "noop",
+				),
+			).toMatchObject([
+				{ identifier: "function:report", action: "update" },
+				{ identifier: "function:ping", action: "update" },
+			]);
+		});
+
 		test.each([
 			"while the function was missing from neon.ts",
 			"from another machine",

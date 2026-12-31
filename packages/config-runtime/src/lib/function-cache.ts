@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
 	NeonFunctionDeploymentSnapshot,
@@ -103,6 +104,16 @@ export async function readDeployment(
 			`Could not read the deployment cache for ${remote.slug}: ${error}`,
 		);
 	}
+}
+
+/**
+ * Deletes the branch's records but keeps the directory, which marks the branch as deployed to.
+ * Throws when it can't: a stale record could skip an upload that is needed.
+ */
+export async function forgetDeployments(dir: string) {
+	if (!existsSync(dir)) return;
+	await rm(dir, { recursive: true });
+	await mkdir(dir, { mode: 0o700 });
 }
 
 export async function recordDeployment(

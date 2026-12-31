@@ -3378,11 +3378,7 @@ describe("policy creation and the function deployment cache", () => {
 	});
 
 	/** The plan a later `neon config plan` or `neon deploy` run on the same branch makes. */
-	const planAgainst = async (
-		api: NeonApi,
-		branchId: string,
-		apiHost?: string,
-	) => {
+	const planAgainst = async (api: NeonApi, branchId: string) => {
 		const loaded = await loadConfigFromFile({
 			path: join(cwd, "neon.ts"),
 		});
@@ -3391,7 +3387,6 @@ describe("policy creation and the function deployment cache", () => {
 			projectId: PROJECT_ID,
 			branchId,
 			functionCacheDir: cacheDir(),
-			...(apiHost ? { apiHost } : {}),
 		});
 	};
 
@@ -3418,7 +3413,7 @@ describe("policy creation and the function deployment cache", () => {
 		);
 	});
 
-	it("checkout --create uses the same host-keyed cache entry as the next plan", async () => {
+	it("checkout --create with an explicit API host records an upload that a plan without one finds", async () => {
 		const api = new CreateBranchNeonApi();
 		const apiHost = "https://console.example.test/api/v2";
 		writeFileSync(join(cwd, "neon.ts"), policyWithApp());
@@ -3432,7 +3427,7 @@ describe("policy creation and the function deployment cache", () => {
 			apiHost,
 		});
 
-		const unchanged = await planAgainst(api, NEW_BRANCH_ID, apiHost);
+		const unchanged = await planAgainst(api, NEW_BRANCH_ID);
 		expect(unchanged.applied).toContainEqual(
 			expect.objectContaining({
 				identifier: "function:app",
