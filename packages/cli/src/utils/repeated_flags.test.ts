@@ -102,4 +102,29 @@ describe("a single-value flag given more than once", () => {
 		);
 		expect(JSON.parse(stdout)).toHaveProperty("projects");
 	});
+
+	test("allows repeated or bare --referrer without failing the command", async ({
+		testCliCommand,
+	}) => {
+		const repeatedResult = await testCliCommand(
+			[
+				"projects",
+				"list",
+				"--referrer",
+				"first",
+				"--referrer",
+				"pglite",
+				"-o",
+				"json",
+			],
+			{ snapshot: false },
+		);
+		expect(JSON.parse(repeatedResult.stdout)).toHaveProperty("projects");
+
+		const bareResult = await testCliCommand(
+			["projects", "list", "-o", "json", "--referrer"],
+			{ snapshot: false },
+		);
+		expect(JSON.parse(bareResult.stdout)).toHaveProperty("projects");
+	});
 });

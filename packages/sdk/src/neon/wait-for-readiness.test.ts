@@ -69,13 +69,16 @@ function polled(calls: Array<{ url: string; method: string }>) {
 	);
 }
 
-function createRespond(
-	kind: "project" | "projectConnect" | "branch" | "branchConnect",
-) {
-	const action =
-		kind === "project" || kind === "projectConnect"
-			? "create_timeline"
-			: "create_branch";
+const actions = {
+	project: "create_timeline",
+	projectConnect: "create_timeline",
+	branch: "create_branch",
+	branchConnect: "create_branch",
+	roleUpdate: "apply_config",
+};
+
+function mutationRespond(kind: keyof typeof actions) {
+	const action = actions[kind];
 	return ({ url, method }: { url: string; method: string }) => {
 		if (method === "GET" && url.includes("/operations/")) {
 			return {
@@ -84,6 +87,15 @@ function createRespond(
 			};
 		}
 		const operations = [operation("running", action)];
+		if (kind === "roleUpdate") {
+			return {
+				status: 200,
+				body: {
+					role: { name: "app", authentication_method: "oidc" },
+					operations,
+				},
+			};
+		}
 		if (kind === "project") {
 			return {
 				status: 201,
@@ -123,6 +135,21 @@ function createRespond(
 }
 
 const methods = [
+	{
+		name: "postgres.roles.update",
+		kind: "roleUpdate" as const,
+		call: (neon: NeonClient<false>, opts?: CallOptions<false>) => {
+			const params = {
+				projectId: "p-1",
+				branchId: "br-1",
+				roleName: "app",
+				type: "oidc",
+			} as const;
+			return opts
+				? neon.postgres.roles.update(params, opts)
+				: neon.postgres.roles.update(params);
+		},
+	},
 	{
 		name: "projects.create",
 		kind: "project" as const,
@@ -178,12 +205,12 @@ const methods = [
 	},
 ];
 
-describe("create-family waitForReadiness precedence", () => {
+describe("mutation waitForReadiness precedence", () => {
 	for (const method of methods) {
 		describe(method.name, () => {
 			it("does not poll when the client sets waitForReadiness: false", async () => {
 				const { neon, calls } = neonRouting(
-					createRespond(method.kind),
+					mutationRespond(method.kind),
 					{
 						waitForReadiness: false,
 					},
@@ -194,7 +221,9 @@ describe("create-family waitForReadiness precedence", () => {
 			});
 
 			it("polls when the client option is unset (method default)", async () => {
-				const { neon, calls } = neonRouting(createRespond(method.kind));
+				const { neon, calls } = neonRouting(
+					mutationRespond(method.kind),
+				);
 				const { error } = await method.call(neon);
 				expect(error).toBeUndefined();
 				expect(polled(calls)).toBe(true);
@@ -202,7 +231,7 @@ describe("create-family waitForReadiness precedence", () => {
 
 			it("polls when the client is false and the call passes true", async () => {
 				const { neon, calls } = neonRouting(
-					createRespond(method.kind),
+					mutationRespond(method.kind),
 					{
 						waitForReadiness: false,
 					},
@@ -216,7 +245,7 @@ describe("create-family waitForReadiness precedence", () => {
 
 			it("does not poll when the client is true and the call passes false", async () => {
 				const { neon, calls } = neonRouting(
-					createRespond(method.kind),
+					mutationRespond(method.kind),
 					{
 						waitForReadiness: true,
 					},
@@ -229,7 +258,9 @@ describe("create-family waitForReadiness precedence", () => {
 			});
 
 			it("does not poll when the client is unset and the call passes false", async () => {
-				const { neon, calls } = neonRouting(createRespond(method.kind));
+				const { neon, calls } = neonRouting(
+					mutationRespond(method.kind),
+				);
 				const { error } = await method.call(neon, {
 					waitForReadiness: false,
 				});

@@ -18,6 +18,25 @@ import { hasNeonConfigFile } from "../project";
 import { test } from "../test_utils/fixtures";
 import { initCmd } from "./config";
 
+/** Runs `fn` with PATH holding only stub executables named `bins`. */
+const withPath = async <T>(
+	bins: string[],
+	fn: () => Promise<T>,
+): Promise<T> => {
+	const dir = mkdtempSync(join(tmpdir(), "neonctl-config-init-bin-"));
+	for (const bin of bins) {
+		writeFileSync(join(dir, bin), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+	}
+	const originalPath = process.env.PATH;
+	process.env.PATH = dir;
+	try {
+		return await fn();
+	} finally {
+		process.env.PATH = originalPath;
+		rmSync(dir, { recursive: true, force: true });
+	}
+};
+
 describe("config init", () => {
 	let workspace: string;
 
@@ -258,12 +277,15 @@ describe("config init", () => {
 	});
 
 	test("the install command it prints changes into the project directory", async () => {
-		const failed = initCmd({
-			cwd: workspace,
-			requireInstall: true,
-			packageManager: "npm",
-			run: () => Promise.resolve({ ok: false, detail: "exit code 1" }),
-		});
+		const failed = withPath(["npm"], () =>
+			initCmd({
+				cwd: workspace,
+				requireInstall: true,
+				packageManager: "npm",
+				run: () =>
+					Promise.resolve({ ok: false, detail: "exit code 1" }),
+			}),
+		);
 
 		await expect(failed).rejects.toMatchObject({
 			message:
@@ -271,7 +293,187 @@ describe("config init", () => {
 			command: expect.stringMatching(
 				/^cd \S*neonctl-config-init-\S+ && npm install @neon\/config @neon\/env$/,
 			),
+			hint: undefined,
 		});
+	});
+
+	test("after npm ERESOLVE, the retry it prints adds --force and says why", async () => {
+		const runs: string[][] = [];
+		const failed = initCmd({
+			cwd: workspace,
+			requireInstall: true,
+			packageManager: "npm",
+			run: (_pm, args) => {
+				runs.push(args);
+				return Promise.resolve({ ok: false, detail: "ERESOLVE" });
+			},
+		});
+
+		await expect(failed).rejects.toMatchObject({
+			message:
+				"Could not install the Neon dependencies with npm (ERESOLVE).",
+			detail: "ERESOLVE",
+			command: expect.stringMatching(
+				/ && npm install --force @neon\/config @neon\/env$/,
+			),
+			hint: expect.stringContaining("peer dependency conflict"),
+		});
+		expect(runs).toHaveLength(1);
+		expect(runs[0]).not.toContain("--force");
+	});
+
+	test("retries once after a transient npm network error and succeeds", async () => {
+		const runs: string[][] = [];
+		await initCmd({
+			cwd: workspace,
+			requireInstall: true,
+			packageManager: "npm",
+			run: (_pm, args) => {
+				runs.push(args);
+				if (runs.length === 1) {
+					return Promise.resolve({ ok: false, detail: "ECONNRESET" });
+				}
+				return Promise.resolve({ ok: true });
+			},
+		});
+
+		expect(runs).toHaveLength(2);
+		expect(runs[0]).toEqual(["install", "@neon/config", "@neon/env"]);
+		expect(runs[1]).toEqual(runs[0]);
+	});
+
+	test("fails after retrying once when a transient network error persists", async () => {
+		const runs: string[][] = [];
+		const failed = initCmd({
+			cwd: workspace,
+			requireInstall: true,
+			packageManager: "npm",
+			run: (_pm, args) => {
+				runs.push(args);
+				return Promise.resolve({ ok: false, detail: "ECONNRESET" });
+			},
+		});
+
+		await expect(failed).rejects.toMatchObject({
+			message:
+				"Could not install the Neon dependencies with npm (ECONNRESET).",
+			detail: "ECONNRESET",
+		});
+		expect(runs).toHaveLength(2);
+	});
+
+	// A script under pnpm can run npm, so pnpm's install can report npm's code.
+	test.each([
+		"ERR_PNPM_PEER_DEP_ISSUES",
+		"ERESOLVE",
+	])("after pnpm %s, the retry stays the plain command", async (detail) => {
+		const failed = withPath(["npm", "pnpm"], () =>
+			initCmd({
+				cwd: workspace,
+				requireInstall: true,
+				packageManager: "pnpm",
+				run: () => Promise.resolve({ ok: false, detail }),
+			}),
+		);
+
+		await expect(failed).rejects.toMatchObject({
+			command: expect.stringMatching(
+				/ && pnpm add @neon\/config @neon\/env$/,
+			),
+			hint: undefined,
+		});
+	});
+
+	// cmd.exe runs the install on Windows, so a missing manager exits non-zero there.
+	test.each([
+		"spawn ENOENT",
+		"exit code 1",
+	])("after %s with pnpm not on PATH, the hint names the PATH and npm install -g pnpm", async (detail) => {
+		const failed = withPath(["npm"], () =>
+			initCmd({
+				cwd: workspace,
+				requireInstall: true,
+				packageManager: "pnpm",
+				run: () => Promise.resolve({ ok: false, detail }),
+			}),
+		);
+
+		await expect(failed).rejects.toMatchObject({
+			message: `Could not install the Neon dependencies with pnpm (${detail}).`,
+			detail,
+			command: expect.stringMatching(
+				/ && pnpm add @neon\/config @neon\/env$/,
+			),
+			hint: "pnpm is not on PATH. If pnpm is installed, add its directory to PATH in the shell that runs this command: installers often add it only in ~/.zshrc or ~/.bashrc, which non-interactive shells skip. Otherwise install it with `npm install -g pnpm`.",
+		});
+	});
+
+	test("with yarn not on PATH, the hint names no install command", async () => {
+		const failed = withPath(["npm"], () =>
+			initCmd({
+				cwd: workspace,
+				requireInstall: true,
+				packageManager: "yarn",
+				run: () =>
+					Promise.resolve({ ok: false, detail: "spawn ENOENT" }),
+			}),
+		);
+
+		await expect(failed).rejects.toMatchObject({
+			hint: expect.stringMatching(
+				/^yarn is not on PATH\. .* Otherwise install yarn\.$/,
+			),
+		});
+	});
+
+	test("the warning after a missing package manager names it", async () => {
+		const warnings: string[] = [];
+		const stderr = vi
+			.spyOn(process.stderr, "write")
+			.mockImplementation((chunk: string | Uint8Array) => {
+				warnings.push(String(chunk));
+				return true;
+			});
+		try {
+			await withPath(["npm"], () =>
+				initCmd({
+					cwd: workspace,
+					packageManager: "bun",
+					run: () =>
+						Promise.resolve({ ok: false, detail: "spawn ENOENT" }),
+				}),
+			);
+		} finally {
+			stderr.mockRestore();
+		}
+
+		const warning = warnings.join("");
+		expect(warning).toContain("bun is not on PATH.");
+		expect(warning).toContain("`npm install -g bun`");
+		expect(warning).toContain("Run by hand: cd ");
+	});
+
+	test("the warning after npm ERESOLVE names the --force retry", async () => {
+		const warnings: string[] = [];
+		const stderr = vi
+			.spyOn(process.stderr, "write")
+			.mockImplementation((chunk: string | Uint8Array) => {
+				warnings.push(String(chunk));
+				return true;
+			});
+		try {
+			await initCmd({
+				cwd: workspace,
+				packageManager: "npm",
+				run: () => Promise.resolve({ ok: false, detail: "ERESOLVE" }),
+			});
+		} finally {
+			stderr.mockRestore();
+		}
+
+		const warning = warnings.join("");
+		expect(warning).toContain("peer dependency conflict");
+		expect(warning).toContain("npm install --force @neon/config @neon/env");
 	});
 
 	test("leaves an existing package.json as is", async () => {
@@ -321,6 +523,36 @@ describe("config init", () => {
 		expect(content).toContain("auth: false");
 	});
 
+	test("--services search writes search: true", async () => {
+		await initCmd({
+			cwd: workspace,
+			install: false,
+			services: ["search"],
+		});
+
+		const content = readFileSync(join(workspace, "neon.ts"), "utf8");
+		expect(content).toContain("  auth: false,\n  search: true,\n");
+	});
+
+	test("--services search refuses a project whose @neon/config predates it", async () => {
+		mkdirSync(join(workspace, "node_modules/@neon/config/dist"), {
+			recursive: true,
+		});
+		writeFileSync(
+			join(workspace, "node_modules/@neon/config/package.json"),
+			JSON.stringify({ version: "1.16.0" }),
+		);
+		writeFileSync(
+			join(workspace, "node_modules/@neon/config/dist/index.js"),
+			"export const keys = [];\n",
+		);
+
+		await expect(
+			initCmd({ cwd: workspace, install: false, services: ["search"] }),
+		).rejects.toThrow("The project's @neon/config predates `search`");
+		expect(existsSync(join(workspace, "neon.ts"))).toBe(false);
+	});
+
 	test("--services object-storage declares the bucket with its default visibility", async () => {
 		await initCmd({
 			cwd: workspace,
@@ -329,7 +561,7 @@ describe("config init", () => {
 		});
 
 		const content = readFileSync(join(workspace, "neon.ts"), "utf8");
-		expect(content).toContain('assets: { access: "private" }');
+		expect(content).toContain('uploads: { access: "private" }');
 		// Object storage needs no source file, unlike functions.
 		expect(existsSync(join(workspace, "hello.ts"))).toBe(false);
 	});
@@ -369,7 +601,7 @@ describe("config init", () => {
 		}
 
 		expect(readFileSync(join(workspace, "neon.ts"), "utf8")).toContain(
-			'assets: { access: "private" }',
+			'uploads: { access: "private" }',
 		);
 		expect(warnings.join("")).toContain(
 			'"storage" is the old name for "object-storage"',
@@ -413,7 +645,7 @@ describe("config init", () => {
 				install: false,
 				services: ["auth,vectors"],
 			}),
-		).rejects.toThrow(/Unknown service vectors/);
+		).rejects.toThrow(/Unknown service <redacted invalid value>/);
 
 		expect(existsSync(join(workspace, "neon.ts"))).toBe(false);
 	});
@@ -527,7 +759,7 @@ describe("config init", () => {
 					dataApiEnabled: false,
 					aiGateway: true,
 					functions: ["hello:./hello.ts"],
-					buckets: ["assets:private"],
+					buckets: ["uploads:private"],
 				},
 			},
 		];
@@ -612,7 +844,31 @@ describe("config init", () => {
 
 		const content = readFileSync(join(workspace, "neon.ts"), "utf8");
 		expect(content).toContain("aiGateway: true");
-		expect(content).toContain('assets: { access: "private" }');
+		expect(content).toContain('uploads: { access: "private" }');
+	});
+
+	test("--services accepts the space-joined list PowerShell passes for an unquoted a,b", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"config",
+				"init",
+				"--no-install",
+				"--services",
+				"ai-gateway storage",
+			],
+			{
+				unreachableHost: true,
+				code: 0,
+				cwd: workspace,
+				snapshot: false,
+			},
+		);
+
+		const content = readFileSync(join(workspace, "neon.ts"), "utf8");
+		expect(content).toContain("aiGateway: true");
+		expect(content).toContain('uploads: { access: "private" }');
 	});
 
 	test("--services realtime runs offline end to end", async ({

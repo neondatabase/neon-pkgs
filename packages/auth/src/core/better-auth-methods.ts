@@ -15,10 +15,15 @@ import {
 } from "./constants";
 import { InFlightRequestManager } from "./in-flight-request-manager";
 import { openOAuthPopup } from "./oauth-popup";
+import { isOAuth2EndpointUrl } from "./oauth-routes";
 import {
 	type CachedSessionData,
 	SessionCacheManager,
 } from "./session-cache-manager";
+import {
+	isSessionVerifierSettled,
+	readResponseErrorCode,
+} from "./session-verifier";
 
 interface SocialSignInResponse {
 	redirect: boolean;
@@ -62,6 +67,11 @@ type MethodHook = {
 	// biome-ignore lint/suspicious/noConfusingVoidType: hook implementations are bare `() => {}` (void-returning) functions; `undefined` in the union isn't assignable from those the way `void` is.
 	onRequest: (request: RequestContext) => void | RequestContext;
 	onSuccess: (responseData: unknown) => void | Promise<void>;
+	/** Runs once the upstream fetch resolves, for 2xx and error statuses alike. */
+	onResponse?: (
+		input: string | URL | globalThis.Request,
+		response: Response,
+	) => void | Promise<void>;
 };
 
 export const BETTER_AUTH_ENDPOINTS = {
@@ -74,6 +84,10 @@ export const BETTER_AUTH_ENDPOINTS = {
 	anonymousSignIn: "/sign-in/anonymous",
 	anonymousToken: "/token/anonymous",
 } as const;
+
+const GET_SESSION_PATH_TAIL = new RegExp(
+	`${BETTER_AUTH_ENDPOINTS.getSession}/?$`,
+);
 
 /**
  * Handles social sign-in via popup when running inside an iframe.
@@ -133,6 +147,32 @@ async function handleSocialSignInViaPopup(
 
 	globalThis.location.href = navigationUrl.toString();
 	return Response.json(data, { status: response.status });
+}
+
+function forwardSessionVerifier(ctx: RequestContext) {
+	if (!isBrowser()) {
+		return;
+	}
+
+	const urlSearchParams = new URLSearchParams(
+		globalThis.window.location.search,
+	);
+	const neonAuthSessionVerifierParam = urlSearchParams.get(
+		NEON_AUTH_SESSION_VERIFIER_PARAM_NAME,
+	);
+
+	if (neonAuthSessionVerifierParam) {
+		const url = typeof ctx.url === "string" ? new URL(ctx.url) : ctx.url;
+		url.searchParams.set(
+			NEON_AUTH_SESSION_VERIFIER_PARAM_NAME,
+			neonAuthSessionVerifierParam,
+		);
+
+		return {
+			...ctx,
+			url,
+		};
+	}
 }
 
 export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
@@ -221,32 +261,7 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 				status: 200,
 			});
 		},
-		onRequest: (ctx) => {
-			if (!isBrowser()) {
-				return;
-			}
-
-			const urlSearchParams = new URLSearchParams(
-				globalThis.window.location.search,
-			);
-			const neonAuthSessionVerifierParam = urlSearchParams.get(
-				NEON_AUTH_SESSION_VERIFIER_PARAM_NAME,
-			);
-
-			if (neonAuthSessionVerifierParam) {
-				const url =
-					typeof ctx.url === "string" ? new URL(ctx.url) : ctx.url;
-				url.searchParams.set(
-					NEON_AUTH_SESSION_VERIFIER_PARAM_NAME,
-					neonAuthSessionVerifierParam,
-				);
-
-				return {
-					...ctx,
-					url,
-				};
-			}
-		},
+		onRequest: forwardSessionVerifier,
 		onSuccess: (responseData) => {
 			if (isSessionResponseData(responseData)) {
 				const sessionData = {
@@ -260,22 +275,50 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 				if (wasRefreshed) {
 					emitAuthEvent({ type: "TOKEN_REFRESH", data: sessionData });
 				}
-
-				// remove the session verifier parameter from the URL if it exists on success
-				if (isBrowser()) {
-					const url = new URL(globalThis.window.location.href);
-					const neonAuthSessionVerifierParam = url.searchParams.get(
-						NEON_AUTH_SESSION_VERIFIER_PARAM_NAME,
-					);
-					if (neonAuthSessionVerifierParam) {
-						url.searchParams.delete(
-							NEON_AUTH_SESSION_VERIFIER_PARAM_NAME,
-						);
-						history.replaceState(history.state, "", url.href);
-					}
-				}
 			}
 		},
+		onResponse: async (input, response) => {
+			// A verifier the server rejected will not succeed on retry. Leaving
+			// it in the URL would make every later get-session carry it and fail,
+			// so the app would look signed out.
+			if (!isBrowser()) {
+				return;
+			}
+			const requestUrl = new URL(
+				input instanceof globalThis.Request ? input.url : input,
+				globalThis.window.location.href,
+			);
+			// `/token` also carries the verifier but answers from the existing
+			// session without redeeming it, so only get-session settles it.
+			if (
+				!GET_SESSION_PATH_TAIL.test(requestUrl.pathname) ||
+				!requestUrl.searchParams.has(
+					NEON_AUTH_SESSION_VERIFIER_PARAM_NAME,
+				)
+			) {
+				return;
+			}
+			const errorCode = response.ok
+				? null
+				: await readResponseErrorCode(response);
+			if (!isSessionVerifierSettled(response.status, errorCode)) {
+				return;
+			}
+			const pageUrl = new URL(globalThis.window.location.href);
+			if (
+				pageUrl.searchParams.has(NEON_AUTH_SESSION_VERIFIER_PARAM_NAME)
+			) {
+				pageUrl.searchParams.delete(
+					NEON_AUTH_SESSION_VERIFIER_PARAM_NAME,
+				);
+				history.replaceState(history.state, "", pageUrl.href);
+			}
+		},
+	},
+	// `/token` answers `{ token }`, so the cached `{ session, user }` must never stand in for it.
+	token: {
+		onRequest: forwardSessionVerifier,
+		onSuccess: () => {},
 	},
 	anonymousToken: {
 		beforeFetch: () => {
@@ -387,47 +430,12 @@ function isSessionResponseData(
 	);
 }
 
-// Routes of the @better-auth/oauth-provider plugin. They are listed by name
-// because a base URL can itself end in `/oauth2`, where any other path under
-// it (`/oauth2/sign-out`, `/oauth2/get-session`) is a normal Better Auth route.
-export const OAUTH2_ENDPOINTS = [
-	"authorize",
-	"token",
-	"consent",
-	"continue",
-	"introspect",
-	"revoke",
-	"userinfo",
-	"register",
-	"end-session",
-	"end-session/confirm",
-	"create-client",
-	"get-client",
-	"get-clients",
-	"update-client",
-	"delete-client",
-	"client/rotate-secret",
-	"client/rotate-keys",
-	"public-client",
-	"public-client-prelogin",
-	"get-consent",
-	"get-consents",
-	"update-consent",
-	"delete-consent",
-];
-
-const OAUTH2_ENDPOINT_TAIL = new RegExp(
-	`/oauth2/(?:${OAUTH2_ENDPOINTS.join("|")})/?$`,
-);
-
 export function deriveBetterAuthMethodFromUrl(
 	url: string,
 ): keyof typeof BETTER_AUTH_METHODS_HOOKS | undefined {
 	// The OAuth provider's `/oauth2/token` would otherwise match the `/token`
-	// session check below and be answered from the session cache. Only the path
-	// tail is matched, so an `oauth2` host, query string, or earlier path segment
-	// does not suppress classification.
-	if (OAUTH2_ENDPOINT_TAIL.test(new URL(url, "http://localhost").pathname)) {
+	// check below and be treated as the JWT plugin's endpoint.
+	if (isOAuth2EndpointUrl(url)) {
 		return undefined;
 	}
 	if (url.includes("/sign-in/anonymous")) {
@@ -449,11 +457,11 @@ export function deriveBetterAuthMethodFromUrl(
 	if (url.includes(BETTER_AUTH_ENDPOINTS.updateUser)) {
 		return "updateUser";
 	}
-	if (
-		url.includes(BETTER_AUTH_ENDPOINTS.getSession) ||
-		url.includes(BETTER_AUTH_ENDPOINTS.token)
-	) {
+	if (url.includes(BETTER_AUTH_ENDPOINTS.getSession)) {
 		return "getSession";
+	}
+	if (url.includes(BETTER_AUTH_ENDPOINTS.token)) {
+		return "token";
 	}
 	return undefined;
 }
@@ -493,3 +501,5 @@ export function initBroadcastChannel() {
 		}
 	});
 }
+
+export { isOAuth2EndpointUrl, OAUTH2_ENDPOINTS } from "./oauth-routes";

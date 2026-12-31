@@ -11,9 +11,16 @@ const isNpmEnvKey = (key: string): boolean => {
 	);
 };
 
+const hasEnvKey = (env: Record<string, string>, target: string): boolean => {
+	const lower = target.toLowerCase();
+	return Object.keys(env).some((key) => key.toLowerCase() === lower);
+};
+
 /**
- * Keep registry auth when a test replaces HOME. Isolated agent detection
- * otherwise drops ~/.npmrc and `npx`/skills fail with E401 or hang.
+ * Keep registry auth and the npm tarball cache when a test replaces HOME.
+ * Isolated agent detection otherwise drops ~/.npmrc (causing E401 or hangs)
+ * and resets ~/.npm to an empty temp dir per test, forcing repeated cold
+ * registry downloads across the suite.
  */
 export const npmEnvForIsolatedHome = (): Record<string, string> => {
 	const env: Record<string, string> = {};
@@ -23,14 +30,14 @@ export const npmEnvForIsolatedHome = (): Record<string, string> => {
 		}
 		env[key] = value;
 	}
-	if (
-		env.npm_config_userconfig === undefined &&
-		env.NPM_CONFIG_USERCONFIG === undefined
-	) {
+	if (!hasEnvKey(env, "npm_config_userconfig")) {
 		const src = join(homedir(), ".npmrc");
 		if (existsSync(src)) {
 			env.npm_config_userconfig = src;
 		}
+	}
+	if (!hasEnvKey(env, "npm_config_cache")) {
+		env.npm_config_cache = join(homedir(), ".npm");
 	}
 	return env;
 };

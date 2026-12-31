@@ -8,11 +8,13 @@ import {
 	listProjectBranchDatabases,
 	listProjectBranchRoles,
 	resetProjectBranchRolePassword,
+	updateProjectBranchRole,
 } from "../../client/sdk.gen.js";
 import type {
 	Database,
 	Role,
 	RoleCreateRequest,
+	RoleUpdateRequest,
 } from "../../client/types.gen.js";
 import type { CallOptions, RequestContext } from "../context.js";
 import { cancelled } from "../deadline.js";
@@ -68,6 +70,12 @@ export type RolesCreateParams = RolesListParams &
 				schemas?: readonly string[];
 		  }
 	);
+
+export type RolesUpdateParams = RolesGetParams &
+	RoleUpdateRequest["role"] & {
+		/** Reuse this key when retrying the same authentication switch. */
+		idempotencyKey?: string;
+	};
 
 export type RolesDeleteParams = RolesGetParams;
 
@@ -439,6 +447,59 @@ export class Roles<DThrow extends boolean> {
 			);
 		}
 		return ok(only);
+	}
+
+	/**
+	 * Switch a role between password and OIDC authentication without changing
+	 * ownership or grants. OIDC requires an active Vercel Marketplace installation
+	 * and removes the password; switching back issues a new one. Returns 404 when
+	 * switching is not enabled for the project, and rejects same-mode switches and
+	 * OAuth or no-login roles.
+	 *
+	 * @apiCall PATCH /projects/{project_id}/branches/{branch_id}/roles/{role_name}
+	 */
+	update(params: RolesUpdateParams): Promise<Outcome<Role, DThrow>>;
+	update<Throw extends boolean = DThrow>(
+		params: RolesUpdateParams,
+		opts: CallOptions<Throw>,
+	): Promise<Outcome<Role, Throw>>;
+	update(
+		params: RolesUpdateParams,
+		opts?: CallOptions,
+	): Promise<Role | NeonResult<Role>> {
+		const invalid = validateParams(params, "roles.update", {
+			projectId: "string",
+			branchId: "string",
+			roleName: "string",
+			type: "string",
+		});
+		if (invalid) {
+			return invalidParamsResult<Role>(
+				invalid,
+				this.#ctx.shouldThrow(opts),
+			);
+		}
+		const { projectId, branchId, roleName, type, idempotencyKey } = params;
+		return this.#ctx.run(
+			{ ...opts, waitForReadiness: this.#ctx.resolveWait(opts, true) },
+			(client, signal) =>
+				updateProjectBranchRole({
+					client,
+					path: {
+						project_id: projectId,
+						branch_id: branchId,
+						role_name: roleName,
+					},
+					headers:
+						idempotencyKey === undefined
+							? undefined
+							: { "X-Neon-Idempotency-Key": idempotencyKey },
+					body: { role: { type } },
+					throwOnError: false,
+					signal,
+				}),
+			(data) => data.role,
+		);
 	}
 
 	/** @apiCall DELETE /projects/{project_id}/branches/{branch_id}/roles/{role_name} */

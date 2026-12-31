@@ -54,7 +54,8 @@ pnpm --filter @neon/env test:ci
 | Directory | Holds |
 | --- | --- |
 | `packages/` | Everything published to npm, one directory per package |
-| `internals/` | `@neon-internals/*` — private, never published, bundled into the packages that use them. Currently the credential and env-resolution code shared by the `neon` CLI and `@neon/env`; each has its own README |
+| `python/` | Packages published to PyPI. Each is a uv project with its own CI workflow, outside the pnpm workspace and Changesets. They're released through the same external release repository as the npm packages; each package's `RELEASING.md` has the steps |
+| `internals/` | `@neon-internals/*` — private, never published, bundled into the packages that use them. Currently the credential and env-resolution code shared by the `neon` CLI and `@neon/env`, and the runtime behind `neon dev`; each has its own README |
 | `tests/` | Test-only workspace packages, currently the live e2e harness |
 
 Examples meant for users belong in [`neondatabase/examples`](https://github.com/neondatabase/examples), not in this repository.
@@ -67,6 +68,7 @@ package's file before changing it:
 
 | Package | Notes |
 | --- | --- |
+| [`@neon/durable-streams`](./packages/durable-streams/CONTRIBUTING.md) | Storage/lifecycle invariants, independent packaging, and full actual-Neon protocol qualification |
 | [`@neon/env`](./packages/env/CONTRIBUTING.md) | Why the credential-reuse half lives in `internals/env-core` rather than on the published surface, and the branch-credential rules |
 | [`neon` CLI](./packages/cli/CONTRIBUTING.md) | Human `-o table` output: no boxes, TTY-aware columns |
 | [`@neon/tools`](./packages/tools/CONTRIBUTING.md) | Tool and input descriptions: generated from the spec, overridden where the spec falls short, enforced by tests |
@@ -89,6 +91,15 @@ Decide the layer before writing the change, and name it in the PR with the reaso
 
 `--help` lists every value an enum flag accepts. If `-y` cannot decide, the error names the flag (and values) to pass. Every command exposes flags for every interactive question so it can run with no TTY (`--agent`, `--project-id`, `--skill`, `--global`, `--oauth`, `--project`, `--template`, …). Coding-agent targeting is `--agent <name>` on `skills`, `plugins`, `mcp`, `init`, and `bootstrap`; detection on `-y`; or omit `-y` in a terminal to pick. `init` and `bootstrap` pass `--agent` to plugins, or to skills and mcp, not both. `link` has no `--agent`. Details: [`AGENTS.md`](./AGENTS.md) (CLI package) and [`packages/cli/AGENTS.md`](./packages/cli/AGENTS.md). Table output: [`packages/cli/CONTRIBUTING.md`](./packages/cli/CONTRIBUTING.md).
 
+## Which CLI commands read `neon.ts`
+
+Only the [dev workflow commands](./AGENTS.md#which-commands-read-neonts) load or edit `neon.ts`. The API client commands work like the REST API: they act on the resource their arguments name, take the default org, project, and branch from `.neon`, and never evaluate `neon.ts`.
+
+```bash
+neon functions deploy api --src ./api   # deploys from its flags
+neon deploy                             # applies all of neon.ts, including every function it declares
+```
+
 ## Staging-only features
 
 A CLI feature whose API is only on Neon's staging console ships **staging-only**: the CLI exposes it only when the host requests go to (`--api-host`, else the selected named profile's recorded host, else `NEON_API_HOST`) has the staging hostname `console-stage.neon.build`. Everywhere else it is hidden from `--help` and fails with a "coming soon" error. No feature is gated today; Neon Realtime was until its API reached production. To try one, store a staging API key in a named profile that records the staging host, then select that profile:
@@ -105,6 +116,12 @@ The profile keeps `--api-host` and `--oauth-host` (for `neon login --profile sta
 - The helpers are in `packages/cli/src/utils/staging.ts`. When a staging-only feature ships to production, remove its call sites and any library opt-in it added (or make that opt-in default on), but keep the generic helpers (`isStagingApiHost()`, `stagingFeaturesEnabled()`, `stagingFeaturesEnabledForArgv()`, `StagingOnlyError`, `NEON_STAGING_API_HOST`) and the `stagingOnly` manifest field, so the next one reuses them.
 
 Details, including which helper fits which case: [`AGENTS.md`](./AGENTS.md#staging-only-features).
+
+## Changing hidden or unreleased features
+
+A feature nobody could have found has no users to migrate. That covers a flag or command with `hidden: true`, a staging-only feature, and anything not in a published release yet. Rename, reshape, or remove it in place, with no deprecation alias, no error that names the old spelling, no hidden placeholder option that catches it, and no changeset line about the old form. Reviewers don't ask for one either.
+
+A migration path is for something a user could have found: listed in a published release's `--help` against production, documented in a README or the docs, or exported from a published package. A changelog line about a hidden flag doesn't make it documented.
 
 ## Testing
 
@@ -241,6 +258,18 @@ headless signup can succeed — and both removed when the run ends. The suite is
 purpose (see `packages/auth/e2e/`): a headless run covers the endpoint table the
 server-side proxy depends on and the password session and JWT handshake; everything that
 needs a browser or an outside party — OAuth, magic link, OTP delivery — is out of scope.
+
+### Durable Streams
+
+`pnpm --filter @neon/durable-streams test:ci` runs offline unit/property tests.
+Its [package development guide](packages/durable-streams/CONTRIBUTING.md) covers
+the independent `test:e2e` qualification: actual Neon Postgres, Realtime, Object
+Storage, deployed Functions, the complete upstream protocol suite, and recovery.
+It uses the shared harness credential contract (`NEON_API_KEY`, `NEON_ORG_ID`,
+optional `NEON_PROJECT_ID` and `NEON_API_BASE_URL`) in a dedicated throwaway org.
+`.github/workflows/e2e-durable-streams.yml` maps the existing
+`NEON_TEST_API_KEY` secret and `NEON_TEST_ORG_ID` variable; secret-bearing jobs
+skip fork and Dependabot PRs. See the package README for current release availability.
 
 ### In CI
 

@@ -128,7 +128,7 @@ export const builder = (argv: yargs.Argv) =>
 		.usage("$0 realtime <sub-command> [options]")
 		.options({
 			"project-id": {
-				describe: "Project ID",
+				describe: "Project ID (default: .neon, else NEON_PROJECT_ID)",
 				type: "string",
 			},
 			branch: {

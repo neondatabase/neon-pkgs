@@ -1,5 +1,10 @@
 import type { Branch, Database } from "@neon/sdk";
-import { codeFromBody, isNeonApiError, messageFromBody } from "../api.js";
+import {
+	codeFromBody,
+	isNeonApiError,
+	messageFromBody,
+	scopedKeyProject,
+} from "../api.js";
 import {
 	isConfigAdd,
 	isConfigInit,
@@ -200,6 +205,16 @@ export type BranchRefProps = {
 	id?: string | number;
 };
 
+export const refOfListed = (listed: Branch): ResolvedBranchRef => ({
+	branchId: listed.id,
+	branchName: listed.name ?? listed.id,
+	usedDefault: false,
+	isDefault: listed.default === true,
+	isProtected: listed.protected === true,
+	...(listed.parent_id ? { parentId: listed.parent_id } : {}),
+	...(listed.expires_at ? { expiresAt: listed.expires_at } : {}),
+});
+
 export const resolveBranchRef = async (
 	props: BranchRefProps,
 ): Promise<ResolvedBranchRef> => {
@@ -210,30 +225,13 @@ export const resolveBranchRef = async (
 		props.projectId,
 	);
 
-	const listingFields = (
-		listed: Branch,
-	): Pick<
-		ResolvedBranchRef,
-		"isDefault" | "isProtected" | "parentId" | "expiresAt"
-	> => ({
-		isDefault: listed.default === true,
-		isProtected: listed.protected === true,
-		...(listed.parent_id ? { parentId: listed.parent_id } : {}),
-		...(listed.expires_at ? { expiresAt: listed.expires_at } : {}),
-	});
-
 	if (branch) {
 		const ref = branch.toString();
 		const found = looksLikeBranchId(ref)
 			? branches.find((b: Branch) => b.id === ref)
 			: branches.find((b: Branch) => b.name === ref);
 		if (found) {
-			return {
-				branchId: found.id,
-				branchName: found.name ?? found.id,
-				usedDefault: false,
-				...listingFields(found),
-			};
+			return refOfListed(found);
 		}
 		// A `br-…` id absent from the listing is still usable as an id (trust it like
 		// branchIdResolve does); only an unresolved *name* is a genuine error.
@@ -251,12 +249,7 @@ export const resolveBranchRef = async (
 	if (!defaultBranch) {
 		throw new Error("No default branch found");
 	}
-	return {
-		branchId: defaultBranch.id,
-		branchName: defaultBranch.name ?? defaultBranch.id,
-		usedDefault: true,
-		...listingFields(defaultBranch),
-	};
+	return { ...refOfListed(defaultBranch), usedDefault: true };
 };
 
 export const resolveSingleDatabase = async (props: {
@@ -330,7 +323,7 @@ export const fillSingleProject = async (
 		// the organization the user is working in.
 		if (orgsData.organizations.length > 1) {
 			throw new Error(
-				"Multiple organizations found, please provide a project with the --project-id option, or an organization with the --org-id option",
+				"Multiple organizations found, please provide a project with the --project-id option (or NEON_PROJECT_ID), or an organization with the --org-id option",
 			);
 		}
 	}
@@ -344,8 +337,9 @@ export const fillSingleProject = async (
 			throw new Error("No projects found");
 		}
 		if (data.projects.length > 1) {
+			// NEON_PROJECT_ID is not read once an organization is given.
 			throw new Error(
-				`Multiple projects found, please provide one with the --project-id option`,
+				`Multiple projects found, please provide one with the --project-id option${props.orgId ? "" : " (or NEON_PROJECT_ID)"}`,
 			);
 		}
 		return {
@@ -360,13 +354,18 @@ export const fillSingleProject = async (
 			messageFromBody(error.data)?.includes("org_id is required")
 		) {
 			throw new Error(
-				"Multiple projects found, please provide one with the --project-id option",
+				"Multiple projects found, please provide one with the --project-id option (or NEON_PROJECT_ID)",
 			);
 		}
-		// Without a typed --org-id the org is the caller's only membership, so a code-less 404
-		// here means the key reaches one project and cannot list. A typed --org-id the user is
-		// not a member of also 404s, which is why that case is excluded. Coded errors (SSO)
-		// must reach the global handler.
+		// A project-scoped key reaches exactly one project, and its refusal names it.
+		const scoped = scopedKeyProject(error);
+		if (scoped !== undefined) {
+			return { ...props, projectId: scoped };
+		}
+		// When the refusal names no project: without a typed --org-id the org is the caller's
+		// only membership, so a code-less 404 here means the key reaches one project and cannot
+		// list. A typed --org-id the user is not a member of also 404s, which is why that case
+		// is excluded. Coded errors (SSO) must reach the global handler.
 		if (
 			!props.orgId &&
 			isNeonApiError(error) &&
@@ -374,7 +373,7 @@ export const fillSingleProject = async (
 			!codeFromBody(error.data)
 		) {
 			throw new ProjectNotLinkedError(
-				`No Neon project is linked here, and a project-scoped API key cannot list projects to pick one (${error.message}). Run the command from the directory you linked with \`${getCliName()} link\`, or pass --project-id (and --branch for a branch other than the default).`,
+				`No Neon project is linked here, and a project-scoped API key cannot list projects to pick one (${error.message}). Run the command from the directory you linked with \`${getCliName()} link\`, pass --project-id, or set NEON_PROJECT_ID (and pass --branch for a branch other than the default).`,
 			);
 		}
 		throw error;

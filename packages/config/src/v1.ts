@@ -50,6 +50,8 @@ import {
 	PushConflictError,
 } from "./lib/errors.js";
 import {
+	authConfigSchema,
+	authInputSchema,
 	branchTuningSchema,
 	bucketDefSchema,
 	computeSettingsSchema,
@@ -89,6 +91,8 @@ export const errors = {
 
 /** The zod schemas underlying `defineConfig`, grouped under product-friendly names. */
 export const schemas = {
+	auth: authConfigSchema,
+	authInput: authInputSchema,
 	config: configInputSchema,
 	branchTuning: branchTuningSchema,
 	bucket: bucketDefSchema,
@@ -112,6 +116,12 @@ export const schemas = {
 // ─── Lower-level adapters ──────────────────────────────────────────────────────
 export { createNeonApiFromOptions } from "./lib/auth.js";
 export {
+	type AuthMutation,
+	assertAuthCredentials,
+	authUpdates,
+	type NeonAuthSettingsSnapshot,
+} from "./lib/auth-settings.js";
+export {
 	authoredAiGateway,
 	authoredBuckets,
 	authoredFunctions,
@@ -125,18 +135,23 @@ export {
 	credentialScopesSatisfied,
 	deriveCredentialScopes,
 } from "./lib/credentials.js";
-export { defineConfig, resolveConfig } from "./lib/define-config.js";
+export {
+	defineConfig,
+	resolveConfig,
+	resolveEnvFiles,
+} from "./lib/define-config.js";
 // ─── Diff engine (pure; consumed by @neon/config-runtime) ─────────────
 export type {
 	DiffOptions,
 	DiffResult,
 	PlanStep,
 	RemotePreviewState,
+	RemoteSearchState,
 	RemoteServiceState,
 	RemoteState,
 	TriggerFieldChange,
 } from "./lib/diff.js";
-export { diffConfig } from "./lib/diff.js";
+export { diffConfig, LAKEBASE_SEARCH_EXTENSIONS } from "./lib/diff.js";
 // ─── Errors ────────────────────────────────────────────────────────────────────
 export {
 	ConfigLoadError,
@@ -160,6 +175,7 @@ export type {
 	FunctionSourceEntry,
 } from "./lib/function-entries.js";
 export {
+	DEFAULT_PYTHON_ENTRYPOINT,
 	FUNCTION_ARCHIVE_ENTRIES,
 	FUNCTION_SOURCE_ENTRIES,
 	isFunctionArchiveEntry,
@@ -201,6 +217,7 @@ export type {
 	NeonDataApiSnapshot,
 	NeonDatabaseSnapshot,
 	NeonEndpointSnapshot,
+	NeonExtensionSnapshot,
 	NeonFunctionDeploymentSnapshot,
 	NeonFunctionSnapshot,
 	NeonProjectSnapshot,
@@ -216,6 +233,13 @@ export type {
 export { createRealNeonApi } from "./lib/neon-api-real.js";
 export type {
 	AppliedChange,
+	AuthConfig,
+	AuthCredentials,
+	AuthInput,
+	AuthMcpConfig,
+	AuthOAuthProviderConfig,
+	AuthPlugins,
+	AuthWebhookEvent,
 	BranchTarget,
 	BranchTuning,
 	BranchTuningFn,
@@ -247,6 +271,7 @@ export type {
 	DeployHooks,
 	DurationString,
 	DurationUnit,
+	EnvFilesFn,
 	ExperimentalInput,
 	ExternalPackageDef,
 	ExternalPackageEntry,
@@ -267,11 +292,15 @@ export type {
 	HookBranch,
 	HookEnv,
 	Hooks,
+	NodeFunctionDef,
 	PostgresConfig,
 	PreviewInput,
 	PreviewTuning,
 	PushResult,
+	PythonFunctionDef,
+	RealtimeAllowedOriginsFn,
 	RealtimeConfig,
+	RealtimeConfigInput,
 	RealtimeInput,
 	ResolvedBranchConfig,
 	ResolvedBucketConfig,

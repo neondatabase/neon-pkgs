@@ -21,7 +21,7 @@ export const builder = (argv: yargs.Argv) =>
 		.usage("$0 status [options]")
 		.options({
 			"project-id": {
-				describe: "Project ID",
+				describe: "Project ID (default: .neon, else NEON_PROJECT_ID)",
 				type: "string",
 			},
 			branch: {
@@ -40,6 +40,13 @@ export const builder = (argv: yargs.Argv) =>
 				describe:
 					"Print only the linked branch name from the local .neon file " +
 					"(no network). Exits non-zero when no branch is pinned.",
+				type: "boolean",
+				default: false,
+			},
+			search: {
+				describe:
+					"Also report whether Lakebase Search is installed. Runs SQL on the " +
+					"branch's compute, which wakes it if suspended.",
 				type: "boolean",
 				default: false,
 			},

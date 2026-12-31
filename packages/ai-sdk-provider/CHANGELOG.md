@@ -1,5 +1,53 @@
 # @neon/ai-sdk-provider
 
+## 1.11.0
+
+### Minor Changes
+
+- 3470514: `neon()` suggests `claude-opus-5-6` and `claude-sonnet-5-6`, and no longer suggests the retired `gemini-3-6-flash`. `NeonKnownModelId` still includes `gemini-3-6-flash`, so code that uses it as a key compiles.
+
+## 1.10.0
+
+### Minor Changes
+
+- ebe9763: Add `gpt-6-3-astra`, `gpt-6-2-astra`, `gpt-6-2-sol`, `gemini-nano-banana-3`, `gemini-helium`, `glm-5-4`, `kimi-k3-1-pro-fast`, `deepseek-v4-1-flash-1017`, `deepseek-v4-1-flash-1017-fast`, and `deepseek-v4-1-flash-1214-fast` to the known model ids. The provider drops the call options the two Gemini models reject and reports each in `result.warnings`. It also drops `reasoningEffort` on `gemini-4-hydrogen` and `gemini-nano-banana-2-1`, where it used to fail with a 400.
+
+## 1.9.2
+
+### Patch Changes
+
+- 8171637: `neon()` no longer suggests the retired `gpt-5`, `gpt-5-mini`, and `gpt-5-nano` IDs. `NeonKnownModelId` still includes them so existing migration tables compile.
+
+## 1.9.1
+
+### Patch Changes
+
+- 0a4d9ac: Gemini models no longer fail with `Gemini models only support one system prompt.` when a call passes the `system` option together with system messages, or several system messages: the provider joins them into one for Gemini ids.
+
+## 1.9.0
+
+### Minor Changes
+
+- 0c002ce: Add `gemini-4-hydrogen` and `gemini-4-neon` to the known model ids, and drop the `temperature`, `topP`, `frequencyPenalty`, and `presencePenalty` call options both reject, each with a warning. Remove `deepseek-v4-1-flash`, which the gateway catalog no longer lists, from `NeonKnownModelId`; code that names it in a position typed as `NeonKnownModelId` no longer compiles, while `neon("deepseek-v4-1-flash")` still type-checks through the `string` fallback.
+
+## 1.8.0
+
+### Minor Changes
+
+- 9225d75: Accept an asynchronous getToken callback for short-lived AI Gateway bearer tokens across all model routes. Token acquisition respects request cancellation and is limited to thirty seconds, independently of inference duration. Existing static API key configuration continues to work.
+
+## 1.7.0
+
+### Minor Changes
+
+- Add `gemini-nano-banana-2-1` to the known model ids. The provider drops the `temperature`, `topP`, `frequencyPenalty`, and `presencePenalty` call options this model rejects and reports each in `result.warnings`.
+
+## 1.6.0
+
+### Minor Changes
+
+- 6b9e8bd: `generateText` and `streamText` return the images `gemini-3-pro-image` and `gemini-3-1-flash-image` generate in `result.files`, and `streamText` emits each one as a `file` part. Before, the provider dropped the image and returned an empty response.
+
 ## 1.5.0
 
 ### Minor Changes

@@ -274,12 +274,32 @@ describe("logs", () => {
 		});
 	});
 
-	test("query sends --source neon_auth", async ({ testCliCommand }) => {
-		const sink = join(TEST_TMP, "query-neon-auth.json");
+	test.for([
+		"neon_auth",
+		"ai_gateway",
+	])("query sends --source %s", async (source, { testCliCommand }) => {
+		const sink = join(TEST_TMP, `query-${source}.json`);
+		process.env.NEONCTL_TEST_LOGS_QUERY_SINK = sink;
+
+		await testCliCommand(["logs", "query", "--source", source, ...SCOPE], {
+			mockDir: "single_org",
+			snapshot: false,
+		});
+
+		expect(JSON.parse(readFileSync(sink, "utf8"))).toEqual({
+			limit: 100,
+			source,
+		});
+	});
+
+	test("query accepts --source functions as the API source function", async ({
+		testCliCommand,
+	}) => {
+		const sink = join(TEST_TMP, "query-functions-alias.json");
 		process.env.NEONCTL_TEST_LOGS_QUERY_SINK = sink;
 
 		await testCliCommand(
-			["logs", "query", "--source", "neon_auth", ...SCOPE],
+			["logs", "query", "--source", "functions", ...SCOPE],
 			{
 				mockDir: "single_org",
 				snapshot: false,
@@ -288,8 +308,51 @@ describe("logs", () => {
 
 		expect(JSON.parse(readFileSync(sink, "utf8"))).toEqual({
 			limit: 100,
-			source: "neon_auth",
+			source: "function",
 		});
+	});
+
+	test("query accepts --search as an alias of --body-contains", async ({
+		testCliCommand,
+	}) => {
+		const sink = join(TEST_TMP, "query-search-alias.json");
+		process.env.NEONCTL_TEST_LOGS_QUERY_SINK = sink;
+
+		await testCliCommand(
+			["logs", "query", "--search", "timeout", ...SCOPE],
+			{
+				mockDir: "single_org",
+				snapshot: false,
+			},
+		);
+
+		expect(JSON.parse(readFileSync(sink, "utf8"))).toEqual({
+			limit: 100,
+			body_contains: "timeout",
+		});
+	});
+
+	test("query rejects --logql together with --search", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"logs",
+				"query",
+				"--logql",
+				'{entity_type="function"}',
+				"--search",
+				"timeout",
+				...SCOPE,
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				stderr: expect.stringContaining(
+					"Arguments logql and body-contains are mutually exclusive",
+				),
+			},
+		);
 	});
 
 	test("query prints neon_auth records and sources this release does not know", async ({
@@ -697,10 +760,11 @@ describe("logs", () => {
 		});
 	});
 
-	test("field-values sends --source neon_auth", async ({
-		testCliCommand,
-	}) => {
-		const sink = join(TEST_TMP, "field-values-neon-auth.json");
+	test.for([
+		"neon_auth",
+		"ai_gateway",
+	])("field-values sends --source %s", async (source, { testCliCommand }) => {
+		const sink = join(TEST_TMP, `field-values-${source}.json`);
 		process.env.NEONCTL_TEST_LOGS_FIELD_VALUES_SINK = sink;
 
 		await testCliCommand(
@@ -709,14 +773,37 @@ describe("logs", () => {
 				"field-values",
 				"service_name",
 				"--source",
-				"neon_auth",
+				source,
 				...SCOPE,
 			],
 			{ mockDir: "single_org", snapshot: false },
 		);
 
 		expect(JSON.parse(readFileSync(sink, "utf8")).query).toEqual({
-			source: "neon_auth",
+			source,
+		});
+	});
+
+	test("field-values accepts --source functions as the API source function", async ({
+		testCliCommand,
+	}) => {
+		const sink = join(TEST_TMP, "field-values-functions-alias.json");
+		process.env.NEONCTL_TEST_LOGS_FIELD_VALUES_SINK = sink;
+
+		await testCliCommand(
+			[
+				"logs",
+				"field-values",
+				"service_name",
+				"--source",
+				"functions",
+				...SCOPE,
+			],
+			{ mockDir: "single_org", snapshot: false },
+		);
+
+		expect(JSON.parse(readFileSync(sink, "utf8")).query).toEqual({
+			source: "function",
 		});
 	});
 

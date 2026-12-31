@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Config, NeonApi } from "@neon/config";
-import { loadConfigFromFile } from "@neon/config-runtime";
+import { apply, loadConfigFromFile } from "@neon/config-runtime";
 import { credentialInputs } from "@neon-internals/cli-core/auth_selection";
 import open from "open";
 import prompts from "prompts";
@@ -23,24 +23,27 @@ import {
 } from "../claimable/state.js";
 import {
 	type ClaimableDataApiCreateBody,
-	type ClaimableService,
+	type ClaimableRealtimeOptions,
 	claimableDataApiCreateBody,
-	declaredClaimableNeonServices,
-	isClaimableService,
+	claimableRealtimeOptions,
+	declaredNeonServices,
+	realtimeOriginsPolicy,
 } from "../config_services.js";
 import { applyContext, contextBranch, readContextFile } from "../context.js";
-import { isCi } from "../env.js";
+import { canPrompt, isCi } from "../env.js";
 import { resolveEnvFilePath } from "../env_file.js";
 import { log } from "../log.js";
 import {
 	deprecatedServiceMessage,
 	NEON_SERVICES,
+	type NeonService,
 	parseServices,
 	servicesFlagValue,
 	servicesOption,
 } from "../neon_services.js";
 import { projectConfigPath } from "../project.js";
 import type { CommonProps } from "../types.js";
+import { getCliName } from "../utils/cli_name.js";
 import { noPassthrough } from "../utils/flags.js";
 import { writer } from "../writer.js";
 import { pull } from "./env.js";
@@ -57,13 +60,16 @@ type ClaimProps = {
 };
 
 type CreateProps = ClaimProps & {
-	services?: readonly ClaimableService[];
+	services?: readonly ClaimService[];
 	regionId?: string;
 	projectName?: string;
 	config?: string;
 	file?: string;
 	envPull: boolean;
 	dataApi?: ClaimableDataApiCreateBody;
+	realtime?: ClaimableRealtimeOptions;
+	/** Applied to the created branch, when a function in neon.ts chooses Realtime's origins. */
+	originsPolicy?: Config;
 	/** Working directory for the dotenv file and `env pull`. Defaults to cwd. */
 	cwd?: string;
 	/** Injected NeonApi adapter (tests). */
@@ -80,10 +86,15 @@ type DeleteProps = ClaimProps & {
 	yes: boolean;
 };
 
-const CLAIMABLE_SERVICES = NEON_SERVICES.filter(isClaimableService);
+/** Claimable projects have no Lakebase Search capability; search applies through `config apply`. */
+const CLAIM_SERVICES = NEON_SERVICES.filter(
+	(service): service is Exclude<NeonService, "search"> =>
+		service !== "search",
+);
+type ClaimService = (typeof CLAIM_SERVICES)[number];
 
 const CAPABILITY_FOR_SERVICE: Readonly<
-	Record<ClaimableService, ClaimableCapability>
+	Record<ClaimService, ClaimableCapability>
 > = {
 	postgres: "postgres",
 	auth: "auth",
@@ -91,6 +102,7 @@ const CAPABILITY_FOR_SERVICE: Readonly<
 	functions: "functions",
 	"object-storage": "storage",
 	"ai-gateway": "ai_gateway",
+	realtime: "realtime",
 };
 
 const CAPABILITY_ORDER: readonly ClaimableCapability[] = [
@@ -100,10 +112,11 @@ const CAPABILITY_ORDER: readonly ClaimableCapability[] = [
 	"storage",
 	"functions",
 	"ai_gateway",
+	"realtime",
 ];
 
 const SERVICE_FOR_CAPABILITY: Readonly<
-	Record<ClaimableCapability, ClaimableService>
+	Record<ClaimableCapability, NeonService>
 > = {
 	postgres: "postgres",
 	auth: "auth",
@@ -111,6 +124,7 @@ const SERVICE_FOR_CAPABILITY: Readonly<
 	functions: "functions",
 	storage: "object-storage",
 	ai_gateway: "ai-gateway",
+	realtime: "realtime",
 };
 
 const isClaimableCapability = (value: string): value is ClaimableCapability =>
@@ -122,7 +136,7 @@ const cliServiceName = (capability: string): string =>
 		: capability;
 
 export const claimableCapabilities = (
-	services: readonly ClaimableService[],
+	services: readonly ClaimService[],
 ): ClaimableCapability[] => {
 	const requested = new Set<ClaimableCapability>(["postgres"]);
 	for (const service of services) {
@@ -210,7 +224,7 @@ export const builder = (argv: yargs.Argv) =>
 						"service",
 						servicesOption({
 							key: "service",
-							allowed: CLAIMABLE_SERVICES,
+							allowed: CLAIM_SERVICES,
 							describe:
 								"Services to request for the claimable project",
 							also: "Postgres is always included. Services unavailable before claim are recorded and reported.",
@@ -228,7 +242,7 @@ export const builder = (argv: yargs.Argv) =>
 					})
 					.option("file", {
 						describe:
-							"Target dotenv file. Defaults to an existing .env, otherwise .env.local",
+							"Target dotenv file. Defaults to an existing .env, else an existing .env.local; with neither, .env in a Nuxt app and .env.local otherwise",
 						type: "string",
 					})
 					.option("config", {
@@ -248,7 +262,7 @@ export const builder = (argv: yargs.Argv) =>
 				const rawServices = servicesFlagValue(args.service);
 				const services = rawServices
 					? parseServices(rawServices, {
-							allowed: CLAIMABLE_SERVICES,
+							allowed: CLAIM_SERVICES,
 							flag: "--service",
 							onDeprecated: (used, canonical) =>
 								log.warning(
@@ -263,19 +277,31 @@ export const builder = (argv: yargs.Argv) =>
 						: undefined,
 				);
 				const configuredServices = policy
-					? declaredClaimableNeonServices(policy.config)
+					? declaredNeonServices(policy.config)
 					: [];
 				const dataApi = policy
 					? claimableDataApiCreateBody(policy.config)
 					: undefined;
-				await create({
+				const realtime = policy
+					? claimableRealtimeOptions(policy.config)
+					: undefined;
+				const originsPolicy = policy
+					? realtimeOriginsPolicy(policy.config)
+					: undefined;
+				const { projectId } = await create({
 					...(args as unknown as CreateProps),
 					services: [
 						...new Set([...services, ...configuredServices]),
 					],
 					...(policy ? { config: policy.path } : {}),
 					...(dataApi ? { dataApi } : {}),
+					...(realtime ? { realtime } : {}),
+					...(originsPolicy ? { originsPolicy } : {}),
 				});
+				log.info(
+					"To keep this project before it expires, run this to get the claim URL and sign in to Neon:\n%s",
+					`${getCliName()} claim accept ${projectId}`,
+				);
 			},
 		)
 		.command(
@@ -418,7 +444,9 @@ const clearLocalRecord = (
 	}
 };
 
-export const create = async (props: CreateProps): Promise<void> => {
+export const create = async (
+	props: CreateProps,
+): Promise<{ projectId: string }> => {
 	rejectExplicitAccountCredential(props);
 	const existing = readContextFile(props.contextFile);
 	if (existing.projectId || existing.orgId) {
@@ -447,6 +475,7 @@ export const create = async (props: CreateProps): Promise<void> => {
 			? { projectName: props.projectName }
 			: {}),
 		...(props.dataApi ? { dataApi: props.dataApi } : {}),
+		...(props.realtime ? { realtime: props.realtime } : {}),
 	});
 	const stored: StoredClaimableCredentials = {
 		version: 1,
@@ -474,9 +503,26 @@ export const create = async (props: CreateProps): Promise<void> => {
 
 		const token = await client.exchange(registration.identityAssertion);
 		accessToken = token.accessToken;
+		const apiHost = `${client.origin}/v1`;
+
+		if (
+			props.originsPolicy &&
+			registration.capabilities.some(
+				({ capability, granted }) =>
+					capability === "realtime" && granted,
+			)
+		) {
+			await apply(props.originsPolicy, {
+				projectId: registration.project.id,
+				branchId: registration.project.branchId,
+				apiKey: token.accessToken,
+				apiHost,
+				updateExisting: true,
+				...(props.runtimeApi ? { api: props.runtimeApi } : {}),
+			});
+		}
 
 		if (envFile) {
-			const apiHost = `${client.origin}/v1`;
 			const apiClient =
 				props.apiClient ??
 				getApiClient({
@@ -494,7 +540,7 @@ export const create = async (props: CreateProps): Promise<void> => {
 				projectId: registration.project.id,
 				branch: registration.project.branchId,
 				cwd,
-				file: props.file,
+				file: envFile,
 				...(props.config ? { config: props.config } : {}),
 				...(props.runtimeApi ? { runtimeApi: props.runtimeApi } : {}),
 			});
@@ -539,6 +585,7 @@ export const create = async (props: CreateProps): Promise<void> => {
 				},
 			},
 		);
+		return { projectId: registration.project.id };
 	} catch (error) {
 		let remoteDeleted = false;
 		try {
@@ -762,9 +809,9 @@ const deleteProject = async (props: DeleteProps): Promise<void> => {
 	const { projectId, credentials, client, contextMatches } =
 		resolveTarget(props);
 	if (!props.yes) {
-		if (isCi() || !process.stdin.isTTY) {
+		if (!canPrompt(props)) {
 			throw new Error(
-				"Deleting a claimable project requires confirmation. Re-run interactively or pass --yes.",
+				"No interactive terminal. Deleting a claimable project requires confirmation; re-run interactively or pass --yes.",
 			);
 		}
 		const { proceed } = await prompts({

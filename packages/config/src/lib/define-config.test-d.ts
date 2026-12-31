@@ -4,7 +4,13 @@ import {
 	defineConfig,
 	type NeonAuthRequiredHint,
 } from "./define-config.js";
-import type { DataApiInput } from "./types.js";
+import type {
+	BranchTarget,
+	Config,
+	DataApiInput,
+	RealtimeConfig,
+	ResolvedBranchConfig,
+} from "./types.js";
 
 // Type-level tests for the Neon-Auth Data API cross-field guard. Run via
 // `pnpm --filter @neon/config test:types` (Vitest typecheck mode) and additionally
@@ -102,6 +108,49 @@ describe("NeonAuthRequiredHint documents both fixes (types)", () => {
 });
 
 describe("defineConfig surfaces the guard at the call site (negative types)", () => {
+	test("Auth settings preserve the Data API guard and require provider-specific credentials", () => {
+		// @ts-expect-error a disabled Auth object cannot satisfy the Data API guard.
+		defineConfig({ auth: { enabled: false }, dataApi: true });
+		// @ts-expect-error only Google has shared credentials.
+		defineConfig({ auth: { socialProviders: { github: true } } });
+		defineConfig({
+			// @ts-expect-error enabling a custom provider requires credentials.
+			auth: { socialProviders: { google: { enabled: true } } },
+		});
+		defineConfig({
+			auth: {
+				socialProviders: {
+					// @ts-expect-error Apple needs the team and key IDs.
+					apple: { clientId: undefined, clientSecret: undefined },
+				},
+			},
+		});
+	});
+
+	test("Auth plugins require a verification choice and a single OAuth provider", () => {
+		// @ts-expect-error emailOTP must select OTP or link verification.
+		defineConfig({ auth: { plugins: { emailOTP: {} } } });
+		// @ts-expect-error cimd requires mcp.
+		defineConfig({ auth: { plugins: { cimd: true } } });
+		defineConfig({
+			auth: {
+				plugins: {
+					oauthProvider: false,
+					// @ts-expect-error mcp and oauthProvider configure the same provider.
+					mcp: { resource: "https://example.org/mcp" },
+				},
+			},
+		});
+		defineConfig({
+			auth: {
+				plugins: {
+					// @ts-expect-error the MCP resource is required.
+					mcp: { allowDynamicClientRegistration: false },
+				},
+			},
+		});
+	});
+
 	test("a Neon-Auth dataApi (`true`) without auth is a type error", () => {
 		// @ts-expect-error dataApi (neon) needs `auth` enabled.
 		defineConfig({ dataApi: true });
@@ -119,6 +168,71 @@ describe("defineConfig surfaces the guard at the call site (negative types)", ()
 });
 
 describe("defineConfig accepts every valid form (positive types)", () => {
+	test("Auth preserves nested literals with a Neon-verified Data API", () => {
+		const config = defineConfig({
+			auth: {
+				appName: "Acme",
+				trustedOrigins: ["https://example.org"],
+				emailAndPassword: { requireEmailVerification: true },
+				emailVerification: { sendOnSignUp: true, sendOnSignIn: false },
+				plugins: {
+					emailOTP: { overrideDefaultEmailVerification: false },
+					magicLink: { expiresIn: 300 },
+					phoneNumber: { expiresIn: 60 },
+					organization: { creatorRole: "owner" },
+					oauthProvider: { resources: ["https://example.org/api"] },
+				},
+				socialProviders: {
+					google: true,
+					github: { enabled: false },
+					microsoft: {
+						enabled: true,
+						clientId: process.env.CLIENT_ID,
+						clientSecret: process.env.CLIENT_SECRET,
+						tenantId: process.env.TENANT_ID,
+					},
+				},
+				webhooks: {
+					url: "https://example.org",
+					events: ["user.created"],
+				},
+			},
+			dataApi: true,
+		});
+		expectTypeOf(config.auth?.socialProviders.google).toEqualTypeOf<
+			true | undefined
+		>();
+		expectTypeOf(
+			config.auth?.plugins.oauthProvider.resources,
+		).toEqualTypeOf<readonly ["https://example.org/api"] | undefined>();
+		expectTypeOf(
+			config.auth?.plugins.organization.creatorRole,
+		).toEqualTypeOf<"owner" | undefined>();
+		expectTypeOf(config.auth?.webhooks.events).toEqualTypeOf<
+			readonly ["user.created"] | undefined
+		>();
+	});
+
+	test("MCP accepts OAuth settings and a companion cimd toggle", () => {
+		const config = defineConfig({
+			auth: {
+				plugins: {
+					mcp: {
+						resource: "https://example.org/mcp",
+						resources: ["https://example.org/api"],
+						loginPage: "https://example.org/login",
+						consentPage: "https://example.org/consent",
+						allowDynamicClientRegistration: false,
+					},
+					cimd: true,
+				},
+			},
+		});
+		expectTypeOf(config.auth?.plugins.mcp.resource).toEqualTypeOf<
+			"https://example.org/mcp" | undefined
+		>();
+	});
+
 	test("Realtime booleans and settings", () => {
 		defineConfig({ preview: { realtime: true } });
 		defineConfig({ preview: { realtime: false } });
@@ -228,5 +342,153 @@ describe("declared function env", () => {
 				},
 			},
 		});
+	});
+
+	test('type is "secret" or "config"', () => {
+		defineConfig({
+			functions: {
+				hello: {
+					name: "Hello",
+					source: "./hello.ts",
+					env: {
+						TOKEN: {
+							value: process.env.TOKEN,
+							required: true,
+							type: "secret",
+						},
+						LOG_LEVEL: {
+							value: "info",
+							required: true,
+							type: "config",
+						},
+						REGION: {
+							value: process.env.REGION,
+							required: false,
+							onUndefined: "skip",
+							type: "config",
+						},
+					},
+				},
+			},
+		});
+		defineConfig({
+			functions: {
+				hello: {
+					name: "Hello",
+					source: "./hello.ts",
+					env: {
+						LOG_LEVEL: {
+							value: "info",
+							required: true,
+							// @ts-expect-error "plain" is not a type.
+							type: "plain",
+						},
+					},
+				},
+			},
+		});
+	});
+});
+
+describe("preview.realtime.allowedOrigins (types)", () => {
+	test("accepts a function of the branch returning a list, with branch inferred", () => {
+		const config = defineConfig({
+			preview: {
+				realtime: {
+					allowedOrigins: (branch) => {
+						expectTypeOf(branch).toEqualTypeOf<BranchTarget>();
+						return branch.name === "main"
+							? ["https://app.example.com"]
+							: ["*"];
+					},
+				},
+			},
+		});
+		expectTypeOf(config).toExtend<Config>();
+		expectTypeOf(config.preview).toEqualTypeOf<
+			| {
+					readonly realtime: {
+						readonly allowedOrigins: (
+							branch: BranchTarget,
+						) => string[];
+					};
+			  }
+			| undefined
+		>();
+	});
+
+	test("infers branch beside the deprecated preview keys", () => {
+		defineConfig({
+			preview: {
+				realtime: {
+					allowedOrigins: (branch) => [`https://${branch.name}.dev`],
+				},
+				functions: { hello: { name: "Hello", source: "./hello.ts" } },
+				buckets: { uploads: { access: "private" } },
+			},
+			branch: () => ({ functions: { hello: {} } }),
+		});
+	});
+
+	test("written-out type arguments can't leave out Preview and still pass one", () => {
+		defineConfig<true>({ auth: true });
+		defineConfig<true>({
+			auth: true,
+			// @ts-expect-error the returned Config would say there is no preview.
+			preview: { realtime: true },
+		});
+	});
+
+	test("rejects a function that is async or can return something else", () => {
+		defineConfig({
+			preview: {
+				// @ts-expect-error the function can't be async.
+				realtime: { allowedOrigins: async () => ["*"] },
+			},
+		});
+		defineConfig({
+			preview: {
+				// @ts-expect-error the function must return a list.
+				realtime: { allowedOrigins: () => "*" },
+			},
+		});
+		defineConfig({
+			preview: {
+				realtime: {
+					// @ts-expect-error every branch needs a list.
+					allowedOrigins: (branch) =>
+						branch.isDefault
+							? ["https://app.example.com"]
+							: undefined,
+				},
+			},
+		});
+	});
+
+	test("resolved Realtime settings hold an array, never a function", () => {
+		expectTypeOf<
+			NonNullable<ResolvedBranchConfig["realtime"]>["allowedOrigins"]
+		>().toEqualTypeOf<readonly string[] | undefined>();
+		expectTypeOf<RealtimeConfig["allowedOrigins"]>().toEqualTypeOf<
+			readonly string[] | undefined
+		>();
+	});
+});
+
+describe("envFiles (types)", () => {
+	test("accepts a list, or a function of the branch returning one", () => {
+		defineConfig({ envFiles: ["apps/web/.env.local"] });
+		defineConfig({
+			envFiles: (branch) => {
+				expectTypeOf(branch).toEqualTypeOf<BranchTarget>();
+				return branch.isProtected
+					? ["apps/web/.env.local"]
+					: ["apps/web/.env.local", "packages/database/.env"];
+			},
+		});
+		// @ts-expect-error a single path is not a list.
+		defineConfig({ envFiles: ".env.local" });
+		// @ts-expect-error the function must return a list of paths.
+		defineConfig({ envFiles: () => ".env.local" });
 	});
 });

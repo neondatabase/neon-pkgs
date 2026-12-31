@@ -10,7 +10,9 @@ export default defineConfig({
 	dts: false,
 	entry: [
 		"src/index.ts",
+		"src/ai-gateway.ts",
 		"src/raw.ts",
+		"src/openapi.ts",
 		"src/neon/**/*.ts",
 		"src/client/**/*.ts",
 		"!src/**/*.test.*",

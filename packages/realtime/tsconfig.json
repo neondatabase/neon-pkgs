@@ -4,5 +4,5 @@
     "module": "ESNext",
     "moduleResolution": "Bundler"
   },
-  "include": ["src", "vitest.config.ts", "tsdown.config.ts"]
+  "include": ["src", "vitest.config.ts", "vitest.conformance.config.ts", "tsdown.config.ts"]
 }

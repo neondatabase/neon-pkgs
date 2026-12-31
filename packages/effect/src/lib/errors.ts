@@ -22,6 +22,8 @@ interface HttpFields<Cause> {
 	readonly code: string | undefined;
 	/** Neon request id, when present. Quote it in support requests. */
 	readonly requestId: string | undefined;
+	/** Cloudflare Ray ID, when present; the only id on a response Cloudflare generated itself, such as a 524. Quote it in support requests. */
+	readonly cfRay?: string | undefined;
 	/** The raw response. */
 	readonly response: Response | undefined;
 	/** The parsed error body, as returned by the API. */
@@ -120,6 +122,7 @@ const httpFields = <Cause extends SdkApiError>(
 	status: error.status,
 	code: error.code,
 	requestId: error.requestId,
+	cfRay: error.cfRay,
 	response: error.response,
 	body: error.body,
 	cause: error,
@@ -167,6 +170,7 @@ const httpShape = (kind: string): Shape => ({
 		status: isNumber,
 		code: optional(isString),
 		requestId: optional(isString),
+		cfRay: optional(isString),
 		response: optional(isResponse),
 	},
 });

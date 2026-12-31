@@ -1,5 +1,129 @@
 # @neon/sdk
 
+## 8.1.0
+
+### Minor Changes
+
+- 26bce2e: `aiGatewayErrorMessage` from `@neon/sdk/ai-gateway` explains billing-country denials and points unknown model IDs to the branch catalog.
+
+### Patch Changes
+
+- b10bdf0: When a project has no room for another root branch, creating a schema-only branch or restoring a snapshot now fails with a message that says which branches count toward the limit and how to make room. Before, it said only `root branches limit exceeded`. The `branches.delete` tool no longer says that root branches can't be deleted.
+
+## 8.0.2
+
+### Patch Changes
+
+- 6163211: `createNeonClient` with an OAuth access token sends a request answered 401 once more after a second, because the Neon API can reject a valid token for a moment. API keys (`napi_…`) and `retries: 0` still get the 401 at once.
+
+## 8.0.1
+
+### Patch Changes
+
+- aaedecf: Document when `neon.functions.customDomains.register` requires an organization-owned project and how to verify the hostname with a DNS TXT record.
+
+## 8.0.0
+
+### Major Changes
+
+- cccecff: Add `step` to Loki range queries in `neon.logs.loki.queryRange({ step })` and the `logs.loki.queryRange` tool. `LokiQueryRangeResponse.data` is now a union of `streams` and `matrix` results, with histogram series typed as `LokiMetricSeries`; check `data.resultType` (`result.data.data.resultType` for tool results) before reading `stream` or `metric` labels.
+
+## 7.25.0
+
+### Minor Changes
+
+- aabbf16: Set `concurrency` in `neon.functions.deploy()` to limit WebSocket connections per instance on supported projects. Deployment results expose the configured limit, and `OperationAction` includes the steps of a Postgres version upgrade.
+
+## 7.24.1
+
+### Patch Changes
+
+- bee0bd2: Clarify current log query and discovery choices in the SDK documentation and generated API comments.
+
+## 7.24.0
+
+### Minor Changes
+
+- 77b736a: Switch a Postgres role between password and OIDC authentication with `postgres.roles.update`. Use `organizations.spendingLimit.set` with `spendingLimitEnabled: false` for notifications only, or `organizations.spendingLimit.disable()` to turn off suspension without changing the threshold; `spendingLimit.get()` now types `status`, `enforcement_status`, and `current_usage_cents`.
+
+## 7.23.1
+
+### Patch Changes
+
+- 7596337: When a host answers with a 2xx HTML page instead of the Neon API, for example an `--api-host` that points at a web app or a proxy page, `@neon/sdk` now returns a `NeonClientError` that names the URL. `neon projects list` prints that error instead of crashing with a `TypeError`, and commands such as `neon orgs list` no longer print empty results.
+
+## 7.23.0
+
+### Minor Changes
+
+- c3f03ac: Refresh the vendored Neon OpenAPI spec. `neon.consumption.perProjectV2` and `perBranchV2` accept `group_by: "model"` (type `ConsumptionHistoryGroupBy`), which returns each `ai_gateway_*` metric once per model with the model name in each value's new `model` field. Project settings add `postgres_telemetry_enabled`, the raw `updateProject` response adds `failed_restart_endpoint_ids`, function deploys accept the `python314` runtime, and the logs query error `reason` adds `response_too_large`.
+
+### Patch Changes
+
+- e05a45a: API calls now send the API key only in the `Authorization: Bearer` header. Before, each generated API operation also sent it in `zenith` and `keycloak_token` cookies, and an `apiKey` function ran three times per request instead of once.
+- a494710: `neon.functions.deploy` now uploads a `zip` given as a `File` with an empty name. Before, the API ignored it, so a first deploy failed with "no code bundle" and a redeploy kept serving the previous code.
+- 4b3e668: A response whose connection drops before its body is complete now returns a `NeonNetworkError` (`kind: "network"`, with `reason` such as `UND_ERR_SOCKET`) instead of a `NeonApiError` with the response's status and the message `terminated`.
+- 9149ca9: `retries` now applies to every page of a paginated method (`page()`, `all()`, `for await`) and to readiness polls (`waitForReadiness`, `operations.waitFor`, and the `realtime` mutations). These requests were sent once, so a single `423`, `429`, `503` or dropped GET connection failed the whole list or wait.
+
+## 7.22.0
+
+### Minor Changes
+
+- e3645e3: Refresh the vendored Neon OpenAPI spec. The raw `getConsumptionHistoryPerProjectV2` and `getConsumptionHistoryPerBranchV2` responses add the optional `degraded_sources` (type `ConsumptionHistoryDegradedSources`, values `ai_gateway`), which lists sources whose metrics are missing because their read failed; the `neon.consumption` v2 methods still return items only. The logs `query`, `fields`, and `fieldValues` operations type a `429` returned with `Retry-After` when log read capacity is exhausted. `@neon/sdk/raw` also exports the new `VercelResourceTokenIdentity` type.
+
+### Patch Changes
+
+- 553e34e: When a mutation's wait for its operations times out, the error now names the project, branch, and compute, lists the operations still running, and says to wait for them to finish and check the current state before retrying.
+
+## 7.21.0
+
+### Minor Changes
+
+- 3d6015a: Refresh the vendored Neon OpenAPI spec. `functions.deploy` accepts `config`, a JSON-encoded map of config variables whose values the API returns, and `environment` now patches only write-only secret variables. `NeonFunctionDeployment` adds `secrets` (secret names) and `config` (config names and values). `ProjectBranchLogSource` adds `ai_gateway`, which answers `404` `telemetry_not_enabled` while the project's AI Gateway logs are not enabled.
+
+## 7.20.0
+
+### Minor Changes
+
+- 6cc611d: Refresh the vendored Neon OpenAPI spec. `revealCredential` types its 403 error, returned with code `AIGW_CREDENTIAL_NEON_MANAGED` when Neon manages the credential's AI Gateway policy (`rotateCredential` documents the same refusal). `OperationAction` adds `epc_endpoint_intent`, and the Neon Auth webhook and `disable_sign_up` fields have fuller descriptions.
+
+## 7.19.1
+
+### Patch Changes
+
+- de832d2: `neon orgs spending-limit` and the SDK's `organizations.spendingLimit` now describe the amount as a spending notification threshold: Neon emails organization admins at 80% and 100% and keeps computes running. Command, method, and field names are unchanged.
+
+## 7.19.0
+
+### Minor Changes
+
+- 6c4c05a: API errors now carry `cfRay`, the Cloudflare Ray ID from the response's `CF-Ray` header. It is the only id on an error Cloudflare returned itself, such as a 524 timeout; quote it, with `requestId` when present, in support requests. When the error body has no `request_id`, `requestId` now reads the `X-Neon-Ret-Request-Id` header the Neon API sends, then falls back to `X-Request-Id` as before.
+
+## 7.18.0
+
+### Minor Changes
+
+- 8e50f04: `scopedKeyProjectId(error.body)` returns the project a project-scoped API key is limited to when the error is the API refusing that key a request outside its project, such as listing projects. Exported from `@neon/sdk` and `@neon/sdk/raw`.
+- cae02f7: SQL tools now name the reason when the SQL endpoint sends no response (for example `ECONNRESET`) and keep the `fetch` failure as `cause`; `database.inspect` no longer reports this as an `InspectDiagnosticError`. `@neon/sdk` exports `describeTransportFailure`.
+
+## 7.17.1
+
+### Patch Changes
+
+- 9329f5b: When a mutation waits for its operations and one ends `failed`, `error`, or `cancelled`, the error now names the project the operation ran on, plus its branch and compute when it has them. It also says the change may be partly applied, and says to wait for the project's other operations to finish and check the current state before retrying.
+
+## 7.17.0
+
+### Minor Changes
+
+- 489e3be: Refresh the vendored Neon OpenAPI spec. `@neon/sdk/raw` adds `getRegionVpcEndpointServices` (`GET /regions/{region_id}/vpc_endpoint_services`, beta), which returns the AWS VPC endpoint service names for Private Networking in a region; `Organization` gains the optional `sso_enforcement_grace_until`, and `IdentityProviderId` adds `chatgpt`.
+
+## 7.16.0
+
+### Minor Changes
+
+- 6222fd0: Add `neon.request({ method, path, query, body })` for any API route, with the client's auth, retries, and typed errors, and the `@neon/sdk/openapi` subpath to fetch, list, search, and describe the endpoints of the released Neon OpenAPI spec.
+
 ## 7.15.0
 
 ### Minor Changes

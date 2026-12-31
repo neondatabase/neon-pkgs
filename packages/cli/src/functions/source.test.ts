@@ -1,6 +1,7 @@
 import {
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -11,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FIXTURE_REGISTRY_DIR } from "../test_utils/registry";
 import { MAX_JSON_BYTES } from "./registry";
 import {
 	DEFAULT_GITHUB_RAW_URL,
@@ -19,6 +21,7 @@ import {
 	GITHUB_REGISTRY_URL,
 	githubFileUrl,
 	openRegistry,
+	openViteRegistry,
 	resolveGithubRawBase,
 	resolveRegistrySource,
 } from "./source";
@@ -226,6 +229,7 @@ describe("openRegistry with the default sources", () => {
 	};
 
 	afterEach(async () => {
+		vi.restoreAllMocks();
 		await Promise.all(servers.map((server) => server.close()));
 		servers = [];
 	});
@@ -288,6 +292,46 @@ describe("openRegistry with the default sources", () => {
 		).toBe(false);
 	});
 
+	it("reads the templates for @neon/vite next to a custom index", async () => {
+		const read = (path: string) =>
+			readFileSync(join(FIXTURE_REGISTRY_DIR, path), "utf8");
+		const custom = await start(
+			Object.fromEntries(
+				[
+					"vite/registry.json",
+					"vite/photo-upload/feature.json",
+					"vite/photo-upload/server/photos.ts",
+					"vite/photo-upload/web/photos.ts",
+				].map((path) => [`/${path}`, read(path)]),
+			),
+		);
+		const own = await openViteRegistry({
+			NEON_FUNCTION_REGISTRY_URL: custom.url("/registry.json"),
+		});
+		const entry = own?.entries.find(({ id }) => id === "photo-upload");
+		if (!own || !entry) throw new Error("photo-upload is missing");
+		expect(own.official).toBe(false);
+		const feature = await own.readFeature(entry);
+		if (!feature) throw new Error("photo-upload is no feature");
+		// The name of the plain template needs none of the files.
+		expect(custom.requests).toHaveLength(2);
+		const files = await own.loadFeatureFiles(entry, feature);
+		expect([...files.keys()]).toEqual(feature.files);
+	});
+
+	it("has no templates for @neon/vite only when the registry has none", async () => {
+		const open = async (routes: Record<string, Reply>) =>
+			openViteRegistry({
+				NEON_FUNCTION_REGISTRY_URL: (await start(routes)).url(
+					"/registry.json",
+				),
+			});
+		expect(await open({})).toBeUndefined();
+		await expect(
+			open({ "/vite/registry.json": { status: 503 } }),
+		).rejects.toThrow("answered 503");
+	});
+
 	it("falls back when the primary source fails", async () => {
 		const primary = await start({ "/registry.json": { status: 503 } });
 		const fallback = await start({ "/registry.json": empty });
@@ -336,9 +380,6 @@ describe("openRegistry with the default sources", () => {
 			warnings.push(String(chunk));
 			return true;
 		});
-	});
-	afterEach(() => {
-		vi.restoreAllMocks();
 	});
 
 	it("lists neondatabase/registry first and drops examples entries with the same id", async () => {
@@ -488,7 +529,91 @@ describe("openRegistry with the default sources", () => {
 		expect(fallback.requests).toEqual([
 			"/demo/template.json",
 			"/demo/functions/index.ts",
+			"/demo/functions/index.neon.ts",
 		]);
+	});
+
+	it("reads a module's neon.ts and keeps it out of the sources", async () => {
+		const primary = await start({ "/registry.json": demoIndex });
+		const fallback = await start({
+			"/demo/template.json": demoTemplate,
+			"/demo/functions/index.ts": "export default {};\n",
+			"/demo/functions/index.neon.ts": `import { defineConfig } from "@neon/config/v1";
+export default defineConfig({
+	aiGateway: true,
+	functions: { demo: { name: "Demo", source: "./index.ts" } },
+});
+`,
+		});
+		const registry = await openRegistry(undefined, {
+			primary: primary.url("/registry.json"),
+			fallback: fallback.url("/registry.json"),
+			neonRegistry: false,
+			env,
+		});
+		const [entry] = registry.entries;
+		if (!entry) throw new Error("demo entry did not parse");
+		const { sources, configs } = await registry.load(entry);
+		expect([...sources.keys()]).toEqual(["functions/index.ts"]);
+		expect(configs.get("functions/index.ts")?.aiGateway).toBe(true);
+	});
+
+	it("looks for a neon.ts next to .ts modules only", async () => {
+		const primary = await start({ "/registry.json": demoIndex });
+		const fallback = await start({
+			"/demo/template.json": JSON.stringify({
+				id: "demo",
+				title: "Demo",
+				description: "A demo.",
+				layout: "separate",
+				operations: [
+					{
+						id: "job",
+						title: "Job",
+						description: "A job.",
+						source: "functions/job.js",
+						slug: "job",
+						recommended: true,
+					},
+				],
+			}),
+			"/demo/functions/job.js": "export default {};\n",
+		});
+		const registry = await openRegistry(undefined, {
+			primary: primary.url("/registry.json"),
+			fallback: fallback.url("/registry.json"),
+			neonRegistry: false,
+			env,
+		});
+		const [entry] = registry.entries;
+		if (!entry) throw new Error("demo entry did not parse");
+		const { sources, configs } = await registry.load(entry);
+		expect(sources.get("functions/job.js")).toBe("export default {};\n");
+		expect(configs.size).toBe(0);
+		expect(fallback.requests).toEqual([
+			"/demo/template.json",
+			"/demo/functions/job.js",
+		]);
+	});
+
+	it("fails the load when a module's neon.ts cannot be read", async () => {
+		const primary = await start({ "/registry.json": demoIndex });
+		const fallback = await start({
+			"/demo/template.json": demoTemplate,
+			"/demo/functions/index.ts": "export default {};\n",
+			"/demo/functions/index.neon.ts": { status: 500 },
+		});
+		const registry = await openRegistry(undefined, {
+			primary: primary.url("/registry.json"),
+			fallback: fallback.url("/registry.json"),
+			neonRegistry: false,
+			env,
+		});
+		const [entry] = registry.entries;
+		if (!entry) throw new Error("demo entry did not parse");
+		await expect(registry.load(entry)).rejects.toThrow(
+			/functions\/index\.neon\.ts.*answered 500/,
+		);
 	});
 
 	it("says the cached index may be stale when a template file is gone", async () => {
@@ -705,6 +830,7 @@ describe("openRegistry GitHub template sources", () => {
 		expect(github.requests).toEqual([
 			"/workos/neon-sync/HEAD/template.json",
 			"/workos/neon-sync/HEAD/functions/index.ts",
+			"/workos/neon-sync/HEAD/functions/index.neon.ts",
 		]);
 	});
 
@@ -1079,7 +1205,7 @@ describe("openRegistry reads neondatabase/registry from one tarball", () => {
 		);
 		await registry.load(entry("demo"));
 		expect(codeload.requests).toEqual([TARBALL]);
-		expect(raw.requests.filter((path) => path !== INDEX)).toHaveLength(4);
+		expect(raw.requests.filter((path) => path !== INDEX)).toHaveLength(6);
 	});
 
 	it("logs why the archive could not be used", async () => {
@@ -1147,6 +1273,7 @@ describe("openRegistry reads neondatabase/registry from one tarball", () => {
 		expect(fallback.requests).toEqual([
 			"/demo/template.json",
 			"/demo/functions/index.ts",
+			"/demo/functions/index.neon.ts",
 		]);
 	});
 
@@ -1173,6 +1300,7 @@ describe("openRegistry reads neondatabase/registry from one tarball", () => {
 			INDEX,
 			"/workos/neon-sync/HEAD/template.json",
 			"/workos/neon-sync/HEAD/functions/index.ts",
+			"/workos/neon-sync/HEAD/functions/index.neon.ts",
 		]);
 	});
 

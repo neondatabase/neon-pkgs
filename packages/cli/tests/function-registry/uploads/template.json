@@ -1,0 +1,11 @@
+{
+	"id": "uploads",
+	"title": "Uploads",
+	"description": "Separate layout whose functions ship a neon.ts.",
+	"layout": "separate",
+	"operations": [
+		{ "id": "describe", "title": "Describe uploads", "description": "Describe new images.", "source": "functions/describe.ts", "slug": "describe", "recommended": true },
+		{ "id": "cleanup", "title": "Clean up uploads", "description": "Delete old uploads.", "source": "functions/cleanup.ts", "slug": "cleanup", "recommended": true },
+		{ "id": "health", "title": "Health", "description": "Health check.", "source": "functions/health.ts", "slug": "health", "recommended": false }
+	]
+}

@@ -2,8 +2,9 @@ import { defineConfig } from "@neon/config-runtime";
 import { describe, expect, it } from "vitest";
 import {
 	claimableDataApiCreateBody,
-	declaredClaimableNeonServices,
+	claimableRealtimeOptions,
 	declaredNeonServices,
+	realtimeOriginsPolicy,
 } from "./config_services.js";
 
 describe("declaredNeonServices", () => {
@@ -33,13 +34,6 @@ describe("declaredNeonServices", () => {
 			"functions",
 			"ai-gateway",
 			"realtime",
-		]);
-		expect(declaredClaimableNeonServices(config)).toEqual([
-			"auth",
-			"data-api",
-			"object-storage",
-			"functions",
-			"ai-gateway",
 		]);
 	});
 
@@ -73,6 +67,53 @@ describe("declaredNeonServices", () => {
 			"functions",
 			"ai-gateway",
 		]);
+	});
+});
+
+describe("claimableRealtimeOptions", () => {
+	it("forwards neon.ts allowed origins in the identity body's shape", () => {
+		const config = defineConfig({
+			preview: {
+				realtime: { allowedOrigins: ["http://localhost:3000"] },
+			},
+		});
+
+		expect(claimableRealtimeOptions(config)).toEqual({
+			allowed_origins: ["http://localhost:3000"],
+		});
+	});
+
+	it("leaves a function to realtimeOriginsPolicy, which keeps only Realtime", () => {
+		const allowedOrigins = () => ["http://localhost:3000"];
+		const config = defineConfig({
+			auth: true,
+			preview: { realtime: { allowedOrigins } },
+		});
+		expect(claimableRealtimeOptions(config)).toBeUndefined();
+		expect(realtimeOriginsPolicy(config)).toEqual({
+			preview: { realtime: { allowedOrigins } },
+		});
+		expect(
+			realtimeOriginsPolicy(
+				defineConfig({
+					preview: { realtime: { allowedOrigins: ["*"] } },
+				}),
+			),
+		).toBeUndefined();
+	});
+
+	it("omits the body when Realtime is off or leaves origins alone", () => {
+		expect(claimableRealtimeOptions(defineConfig({}))).toBeUndefined();
+		expect(
+			claimableRealtimeOptions(
+				defineConfig({ preview: { realtime: true } }),
+			),
+		).toBeUndefined();
+		expect(
+			claimableRealtimeOptions(
+				defineConfig({ preview: { realtime: {} } }),
+			),
+		).toBeUndefined();
 	});
 });
 

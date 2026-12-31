@@ -14,6 +14,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
+	BranchTarget,
+	ConfigureRealtimeInput,
 	CreateCredentialInput,
 	GetConnectionUriInput,
 	NeonApi,
@@ -30,12 +32,15 @@ import type {
 	NeonFunctionDeploymentSnapshot,
 	NeonFunctionSnapshot,
 	NeonProjectSnapshot,
+	NeonRealtimeSecret,
+	NeonRealtimeSnapshot,
 	NeonRoleSnapshot,
 	NeonTriggerSnapshot,
 } from "@neon/config";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readClaimableCredentials } from "../claimable/state.js";
 import { readEnvFile } from "../env_file.js";
+import { withTestUserinfo } from "../test_utils/connection_uri.js";
 import { create } from "./claim.js";
 
 const PROJECT_ID = "patient-art-12345";
@@ -43,7 +48,10 @@ const BRANCH_ID = "br-snowy-frost-12345";
 const BRANCH_NAME = "main";
 const ACCESS_TOKEN = "claimable-access-token";
 
+const REALTIME_SECRET = "realtime-secret-for-tests";
+
 class FakeNeonApi implements NeonApi {
+	realtime: NeonRealtimeSnapshot = { enabled: false, pending: false };
 	credentialCreateCalls = 0;
 	connectionUriCalls = 0;
 	failConnectionUri = false;
@@ -126,7 +134,10 @@ class FakeNeonApi implements NeonApi {
 			? `${BRANCH_ID}-pooler.fake.neon.tech`
 			: `${BRANCH_ID}.fake.neon.tech`;
 		return {
-			uri: `postgresql://${input.roleName}:pw@${host}/${input.databaseName}?sslmode=require`,
+			uri: withTestUserinfo(
+				`postgresql://${host}/${input.databaseName}?sslmode=require`,
+				input.roleName,
+			),
 		};
 	}
 	auth: NeonAuthSnapshot | null = null;
@@ -147,6 +158,22 @@ class FakeNeonApi implements NeonApi {
 		throw new Error("not implemented");
 	}
 	async deleteProjectBranchDataApi(): Promise<void> {}
+	async getProjectBranchRealtime(): Promise<NeonRealtimeSnapshot> {
+		return this.realtime;
+	}
+	async enableProjectBranchRealtime(
+		_projectId: string,
+		_branchId: string,
+		input?: ConfigureRealtimeInput,
+	): Promise<void> {
+		this.realtime = { ...this.realtime, enabled: true, ...input };
+	}
+	async disableProjectBranchRealtime(): Promise<void> {
+		throw new Error("not implemented");
+	}
+	async getProjectBranchRealtimeSecret(): Promise<NeonRealtimeSecret> {
+		return { secret: REALTIME_SECRET, pending: false };
+	}
 	async listBranchBuckets(): Promise<NeonBucketSnapshot[]> {
 		return [];
 	}
@@ -281,6 +308,7 @@ describe("claim create env pull", () => {
 
 	const startService = async () => {
 		const seen: string[] = [];
+		const identityBodies: unknown[] = [];
 		let deleted = false;
 		const server = await listen(async (req, res) => {
 			const url = req.url ?? "";
@@ -289,6 +317,7 @@ describe("claim create env pull", () => {
 				const body = JSON.parse(await readBody(req)) as {
 					capabilities?: string[];
 				};
+				identityBodies.push(body);
 				const capabilities = (body.capabilities ?? ["postgres"]).map(
 					(capability) =>
 						REQUIRES_CLAIM.has(capability)
@@ -347,7 +376,12 @@ describe("claim create env pull", () => {
 			);
 		});
 		cleanups.push(() => server.close());
-		return { origin: server.origin, seen, wasDeleted: () => deleted };
+		return {
+			origin: server.origin,
+			seen,
+			identityBodies,
+			wasDeleted: () => deleted,
+		};
 	};
 
 	const runCreate = async (
@@ -423,6 +457,112 @@ describe("claim create env pull", () => {
 		);
 	});
 
+	it("requests Realtime with neon.ts allowed origins and pulls its env", async () => {
+		const service = await startService();
+		const api = new FakeNeonApi();
+		api.realtime = {
+			enabled: true,
+			pending: false,
+			invocationUrl: "https://realtime.fake.neon.tech/",
+		};
+		const { cwd, configDir, contextFile } = workspace();
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			"export default { preview: { realtime: { allowedOrigins: ['http://localhost:3000'] } } };\n",
+		);
+		const stdout = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation(() => true);
+		cleanups.push(() => stdout.mockRestore());
+
+		await create({
+			_: ["claim", "create"],
+			output: "json",
+			configDir,
+			contextFile,
+			claimableHost: service.origin,
+			apiKey: "",
+			envPull: true,
+			cwd,
+			config: join(cwd, "neon.ts"),
+			services: ["realtime"],
+			realtime: { allowed_origins: ["http://localhost:3000"] },
+			runtimeApi: api,
+			apiClient: fakeApiClient as never,
+		});
+
+		expect(service.identityBodies).toEqual([
+			expect.objectContaining({
+				capabilities: ["postgres", "realtime"],
+				realtime: { allowed_origins: ["http://localhost:3000"] },
+			}),
+		]);
+		const env = readEnvFile(join(cwd, ".env.local"));
+		expect(env.DATABASE_URL).toBeDefined();
+		expect(env.NEON_REALTIME_URL).toBe("https://realtime.fake.neon.tech/");
+		expect(env.NEON_REALTIME_SECRET).toBe(REALTIME_SECRET);
+		expect(service.wasDeleted()).toBe(false);
+	});
+
+	describe("with a function that chooses Realtime's allowed origins", () => {
+		const createWith = async (
+			allowedOrigins: (branch: BranchTarget) => readonly string[],
+		) => {
+			const service = await startService();
+			const api = new FakeNeonApi();
+			api.realtime = {
+				enabled: true,
+				pending: false,
+				allowedOrigins: [],
+			};
+			const { cwd, configDir, contextFile } = workspace();
+			const stdout = vi
+				.spyOn(process.stdout, "write")
+				.mockImplementation(() => true);
+			cleanups.push(() => stdout.mockRestore());
+			const created = create({
+				_: ["claim", "create"],
+				output: "json",
+				configDir,
+				contextFile,
+				claimableHost: service.origin,
+				apiKey: "",
+				envPull: false,
+				cwd,
+				services: ["realtime"],
+				originsPolicy: { preview: { realtime: { allowedOrigins } } },
+				runtimeApi: api,
+				apiClient: fakeApiClient as never,
+			});
+			return { service, api, contextFile, created };
+		};
+
+		it("sets the list on the created branch, whose facts are known", async () => {
+			const { service, api, created } = await createWith((branch) => [
+				`https://${branch.name}.${branch.id}.${branch.isDefault}.dev`,
+			]);
+			await created;
+			expect(service.identityBodies).toEqual([
+				expect.not.objectContaining({ realtime: expect.anything() }),
+			]);
+			expect(api.realtime.allowedOrigins).toEqual([
+				`https://${BRANCH_NAME}.${BRANCH_ID}.true.dev`,
+			]);
+			expect(service.wasDeleted()).toBe(false);
+		});
+
+		it("deletes the project when the function returns an invalid list", async () => {
+			const { service, contextFile, created } = await createWith(() => [
+				"nonsense",
+			]);
+			await expect(created).rejects.toThrow(
+				'preview.realtime.allowedOrigins[0] for branch "main"',
+			);
+			expect(service.wasDeleted()).toBe(true);
+			expect(existsSync(contextFile)).toBe(false);
+		});
+	});
+
 	it("skips the dotenv file when --no-env-pull", async () => {
 		const service = await startService();
 		const { cwd, configDir, contextFile } = await runCreate(
@@ -487,6 +627,49 @@ describe("claim create env pull", () => {
 		expect(existsSync(join(cwd, ".env.local"))).toBe(false);
 		expect(readClaimableCredentials(configDir, PROJECT_ID)).toBeNull();
 		expect(api.credentialCreateCalls).toBe(0);
+	});
+
+	it("writes only the env file it reports, even when neon.ts lists envFiles", async () => {
+		const service = await startService();
+		const { cwd, configDir, contextFile } = workspace();
+		mkdirSync(join(cwd, "apps/web"), { recursive: true });
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			'export default { envFiles: ["apps/web/.env.local"] };\n',
+		);
+		const written: string[] = [];
+		const stdout = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation((chunk: string | Uint8Array) => {
+				written.push(String(chunk));
+				return true;
+			});
+		const stderr = vi
+			.spyOn(process.stderr, "write")
+			.mockImplementation(() => true);
+		cleanups.push(() => {
+			stdout.mockRestore();
+			stderr.mockRestore();
+		});
+
+		await create({
+			_: ["claim", "create"],
+			output: "json",
+			configDir,
+			contextFile,
+			claimableHost: service.origin,
+			apiKey: "",
+			envPull: true,
+			cwd,
+			runtimeApi: new FakeNeonApi(),
+			apiClient: fakeApiClient as never,
+		});
+
+		expect(JSON.parse(written.join(""))).toMatchObject({
+			env_file: join(cwd, ".env.local"),
+		});
+		expect(readEnvFile(join(cwd, ".env.local")).DATABASE_URL).toBeDefined();
+		expect(existsSync(join(cwd, "apps/web/.env.local"))).toBe(false);
 	});
 
 	it("uses --config for the env pull, not a different neon.ts in cwd", async () => {

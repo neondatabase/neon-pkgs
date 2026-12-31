@@ -1,4 +1,9 @@
 import type {
+	AuthMutation,
+	NeonAuthSettingsSnapshot,
+} from "./auth-settings.js";
+import type {
+	AuthConfig,
 	BucketAccessLevel,
 	ComputeSettings,
 	CredentialPrincipalType,
@@ -102,6 +107,7 @@ export interface NeonDatabaseSnapshot {
  * includes them on create / rotate responses; `GET /auth` returns the public fields.
  */
 export interface NeonAuthSnapshot {
+	appName?: string;
 	/** The Neon Auth project id (`auth_provider_project_id` on the Neon API). */
 	projectId: string;
 	/** Public client key (`pub_client_key`), only present on create / rotate responses. */
@@ -112,6 +118,8 @@ export interface NeonAuthSnapshot {
 	jwksUrl: string;
 	/** Optional base URL of the Neon Auth deployment. */
 	baseUrl?: string;
+	/** The provider (`auth_provider`): `better_auth`, or the legacy `stack`. */
+	authProvider?: string;
 }
 
 /**
@@ -155,6 +163,8 @@ export interface NeonDataApiSnapshot {
  * `neon_auth` / `external` by the adapter).
  */
 export interface EnableDataApiInput {
+	/** An existing Data API cannot prove this deploy provisioned Auth. */
+	requireCreate?: boolean;
 	authProvider?: DataApiAuthProvider;
 	jwksUrl?: string;
 	providerName?: string;
@@ -181,6 +191,13 @@ export interface NeonRealtimeSecret {
 export interface ConfigureRealtimeInput {
 	/** Omit to preserve the current or inherited origins. */
 	allowedOrigins?: string[];
+}
+
+/** A Postgres extension the database can install, from `pg_available_extensions`. */
+export interface NeonExtensionSnapshot {
+	name: string;
+	/** Absent when the extension is not installed. */
+	installedVersion?: string;
 }
 
 /**
@@ -234,6 +251,13 @@ export interface NeonFunctionSnapshot {
 	activeDeploymentId?: number;
 	/** Most recent deployment, including in-progress and failed builds. */
 	currentDeployment?: NeonFunctionDeploymentSnapshot;
+	/**
+	 * The runtime family the function's deployments use, such as `nodejs24`, as the API
+	 * reports it for the active deployment (else the most recent one). A function's runtime
+	 * never changes, so this is what a new deployment must match. Absent before the first
+	 * deployment.
+	 */
+	runtime?: string;
 }
 
 /**
@@ -244,7 +268,10 @@ export interface NeonFunctionSnapshot {
 export interface DeployFunctionInput {
 	bundle: Uint8Array;
 	runtime: FunctionRuntime;
+	/** Write-only secrets to set; `""` removes one. Names left out keep their deployed value. */
 	environment: Record<string, string>;
+	/** Readable config variables, patched the same way as {@link environment}. */
+	config?: Record<string, string>;
 }
 
 /**
@@ -254,6 +281,8 @@ export interface NeonFunctionDeploymentSnapshot {
 	/** The deployment id (monotonic per function). */
 	id: number;
 	status: "pending" | "building" | "completed" | "failed";
+	/** The platform's reason, present only when `status` is `"failed"`. */
+	error?: string;
 }
 
 interface NeonTriggerSnapshotBase {
@@ -477,15 +506,29 @@ export interface NeonApi {
 	): Promise<NeonAuthSnapshot | null>;
 
 	/**
-	 * Enable the Neon Auth integration on a specific branch. Idempotent: if an integration
-	 * is already enabled, the existing snapshot is returned unchanged. Used by
-	 * `pushConfig` and `branch` to honour branch policy `auth: {}` / `auth.enabled: true`.
+	 * Returns an existing integration unless `requireCreate` protects settings
+	 * another deploy configured after the initial read.
 	 */
 	enableNeonAuth(
 		projectId: string,
 		branchId: string,
-		input?: { databaseName?: string },
+		input?: { databaseName?: string; requireCreate?: boolean },
 	): Promise<NeonAuthSnapshot>;
+
+	getNeonAuthSettings?(
+		projectId: string,
+		branchId: string,
+		desired?: AuthConfig,
+		knownAppName?: string,
+	): Promise<NeonAuthSettingsSnapshot>;
+
+	updateNeonAuthSettings?(
+		projectId: string,
+		branchId: string,
+		mutation: AuthMutation,
+		desired: AuthConfig,
+		current?: NeonAuthSettingsSnapshot,
+	): Promise<void>;
 
 	/**
 	 * Fetch the Neon Data API integration attached to a specific branch + database.
@@ -558,6 +601,38 @@ export interface NeonApi {
 		branchId: string,
 	): Promise<void>;
 
+	// ─── Postgres extensions ───────────────────────────────────────────────────
+	//
+	// Neon's management API has no extension routes, so these run SQL on the branch's
+	// read-write compute as the database owner, which wakes a suspended compute.
+
+	/** The extensions among `names` that the database can install, with installed versions. */
+	listDatabaseExtensions?(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		names: readonly string[],
+	): Promise<NeonExtensionSnapshot[]>;
+
+	/** `CREATE EXTENSION IF NOT EXISTS … CASCADE` for each name, in one transaction. */
+	createDatabaseExtensions?(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		names: readonly string[],
+	): Promise<void>;
+
+	/**
+	 * `DROP EXTENSION IF EXISTS …` for each name, in one transaction. Postgres refuses the
+	 * drop while other objects depend on an extension.
+	 */
+	dropDatabaseExtensions?(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		names: readonly string[],
+	): Promise<void>;
+
 	// ─── Preview: buckets ──────────────────────────────────────────────────────
 
 	/** List branchable object-storage buckets visible on a branch. */
@@ -621,8 +696,9 @@ export interface NeonApi {
 
 	/**
 	 * Read one function, including {@link NeonFunctionSnapshot.currentDeployment}.
-	 * Optional so a pre-feature adapter still type-checks; retarget waits on it
-	 * before deleting the previous custom-domain registration.
+	 * Optional so a pre-feature adapter still type-checks. Apply polls it until every
+	 * deployment it submitted reports `completed` or `failed`, so an implementation must
+	 * fill in `currentDeployment`; without the method, apply warns and does not wait.
 	 */
 	getBranchFunction?(
 		projectId: string,

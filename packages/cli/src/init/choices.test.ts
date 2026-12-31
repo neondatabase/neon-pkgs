@@ -180,6 +180,32 @@ describe("initEnvPullAfterConfig", () => {
 		).toEqual({ kind: "policy" });
 	});
 
+	test("never waits on search, which adds no env vars", () => {
+		expect(
+			initEnvPullAfterConfig({
+				linkDeferredPull: false,
+				wroteNewFile: true,
+				declared: ["search"],
+				claimable: true,
+				...pinned,
+			}),
+		).toEqual({ kind: "policy" });
+		expect(
+			initEnvPullAfterConfig({
+				linkDeferredPull: false,
+				wroteNewFile: true,
+				declared: ["auth", "search"],
+				claimable: false,
+				...pinned,
+			}),
+		).toEqual({
+			kind: "services",
+			services: ["postgres", "auth"],
+			envKeys: [],
+			optionalServices: ["auth"],
+		});
+	});
+
 	test("still pulls after a deferred link when neon.ts was declined", () => {
 		expect(
 			initEnvPullAfterConfig({
@@ -192,7 +218,7 @@ describe("initEnvPullAfterConfig", () => {
 		).toEqual({ kind: "policy" });
 	});
 
-	test("pulls only deploy-free services while others await a deploy", () => {
+	test("pulls every declared service, leaving those that need a deploy optional", () => {
 		expect(
 			initEnvPullAfterConfig({
 				linkDeferredPull: true,
@@ -203,8 +229,9 @@ describe("initEnvPullAfterConfig", () => {
 			}),
 		).toEqual({
 			kind: "services",
-			services: ["postgres", "ai-gateway", "functions"],
+			services: ["postgres", "auth", "ai-gateway", "functions"],
 			envKeys: [],
+			optionalServices: ["auth"],
 		});
 		expect(
 			initEnvPullAfterConfig({
@@ -214,7 +241,12 @@ describe("initEnvPullAfterConfig", () => {
 				claimable: false,
 				...pinned,
 			}),
-		).toEqual({ kind: "services", services: ["postgres"], envKeys: [] });
+		).toEqual({
+			kind: "services",
+			services: ["postgres", "object-storage"],
+			envKeys: [],
+			optionalServices: ["object-storage"],
+		});
 	});
 
 	test("skips when nothing changed since an earlier pull", () => {

@@ -2,8 +2,10 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { posix, resolve, sep } from "node:path";
 import type { TemplateFile } from "../init/bootstrap.js";
 import { log } from "../log.js";
+import { type Feature, parseFeature } from "./feature.js";
 import {
 	allowGithubTemplateSources,
+	allowPythonTemplates,
 	type FunctionTemplate,
 	type GithubTemplateSource,
 	isContainedRelativePath,
@@ -17,6 +19,11 @@ import {
 	type SchemaValidate,
 	type TemplateDocument,
 } from "./registry.js";
+import {
+	parseTemplateConfig,
+	type TemplateConfig,
+	templateConfigPath,
+} from "./template_config.js";
 
 const INDEX_FILE = "registry.json";
 export const DEFAULT_GITHUB_RAW_URL = "https://raw.githubusercontent.com";
@@ -233,6 +240,7 @@ const dirReader = (dir: string): ReadText => {
 		} catch {
 			throw new RegistryError(
 				`Registry file ${relativePath} not found in ${dir}.`,
+				404,
 			);
 		}
 		if (!path.startsWith(root + sep)) {
@@ -336,6 +344,8 @@ const archiveReader = (
 export type LoadedTemplate = {
 	template: FunctionTemplate;
 	sources: Map<string, string>;
+	/** The `neon.ts` each module ships, keyed by the module's path. Most modules ship none. */
+	configs: Map<string, TemplateConfig>;
 };
 
 export type Registry = {
@@ -347,6 +357,7 @@ export type Registry = {
 };
 
 export const templateSourcePaths = (template: FunctionTemplate): string[] =>
+	template.python?.files.map((file) => `functions/${file}`) ??
 	template.operations?.map((operation) => operation.source) ?? [
 		"functions/index.ts",
 	];
@@ -382,7 +393,7 @@ const compileSchemas = async (
 		registry: wrap<RegistryIndexDocument>(
 			allowGithubTemplateSources(registrySchema),
 		),
-		template: wrap<TemplateDocument>(templateSchema),
+		template: wrap<TemplateDocument>(allowPythonTemplates(templateSchema)),
 	};
 };
 
@@ -537,6 +548,79 @@ const mergeRegistries = (
 	};
 };
 
+/** The folder with the templates for `@neon/vite` projects. Released CLIs never read it. */
+const VITE_DIR = "vite";
+const FEATURE_FILE = "feature.json";
+
+/** Templates that use the sign-in and the services of a `@neon/vite` project. */
+export type ViteRegistry = Registry & {
+	/** Undefined for an entry that is one Function, which `load` reads. */
+	readFeature: (entry: RegistryIndexEntry) => Promise<Feature | undefined>;
+	loadFeatureFiles: (
+		entry: RegistryIndexEntry,
+		feature: Feature,
+	) => Promise<Map<string, string>>;
+};
+
+/** Undefined when the registry has no such templates. */
+export const openViteRegistry = async (
+	env: NodeJS.ProcessEnv = process.env,
+): Promise<ViteRegistry | undefined> => {
+	const source = resolveRegistrySource(env);
+	const github: GithubContext = {
+		env,
+		rawBase: () => resolveGithubRawBase(env),
+	};
+	const isDefault =
+		source.kind === "url" && source.url.href === DEFAULT_REGISTRY_URL;
+	const inVite =
+		(read: ReadText): ReadText =>
+		(path, limit) =>
+			read(posix.join(VITE_DIR, path), limit);
+	const read = inVite(
+		isDefault
+			? githubReader(
+					NEON_REGISTRY_GITHUB,
+					github.rawBase,
+					LOCAL_COPY_HINT,
+				)
+			: readerFor(source),
+	);
+	const readFiles = isDefault
+		? inVite(archiveReader(NEON_REGISTRY_GITHUB, github))
+		: read;
+	let registry: Registry;
+	try {
+		registry = await openRegistryAt(source, github, {
+			read,
+			readFiles,
+			remoteSources: false,
+		});
+	} catch (error) {
+		if (error instanceof RegistryError && error.status === 404) {
+			return undefined;
+		}
+		throw error;
+	}
+	return {
+		...registry,
+		official: isDefault && !env[GITHUB_RAW_ENV],
+		readFeature: async ({ id, path }) =>
+			path && posix.basename(path) === FEATURE_FILE
+				? parseFeature(await read(path, MAX_JSON_BYTES), id)
+				: undefined,
+		loadFeatureFiles: async ({ id, path = "" }, { files }) =>
+			new Map(
+				await readSources(id, files, (file) =>
+					readFiles(
+						posix.join(posix.dirname(path), file),
+						MAX_FILE_BYTES,
+					),
+				),
+			),
+	};
+};
+
 const readerFor = (source: RegistrySource): ReadText =>
 	source.kind === "dir" ? dirReader(source.dir) : urlReader(source.url);
 
@@ -637,16 +721,45 @@ const openRegistryAt = async (
 			);
 		}
 		const dir = posix.dirname(entry.path);
-		const sources = await readSources(
-			entry.id,
-			[...new Set(paths)],
-			(path) =>
-				readEntry(
-					dir === "." ? path : posix.join(dir, path),
-					MAX_FILE_BYTES,
-				),
+		const readModule = (path: string) =>
+			readEntry(
+				dir === "." ? path : posix.join(dir, path),
+				MAX_FILE_BYTES,
+			);
+		const modules = [...new Set(paths)];
+		const configPaths = new Map(
+			modules.flatMap((module) => {
+				const path = templateConfigPath(module);
+				return path ? [[path, module]] : [];
+			}),
 		);
-		return { template, sources: new Map(sources) };
+		// One pass, so modules and their neon.ts share the size limit. A module's neon.ts is optional.
+		const files = new Map(
+			await readSources(
+				entry.id,
+				[...modules, ...configPaths.keys()],
+				(path) =>
+					configPaths.has(path)
+						? readModule(path).catch((error: unknown) => {
+								if (
+									error instanceof RegistryError &&
+									error.status === 404
+								) {
+									return undefined;
+								}
+								throw error;
+							})
+						: readModule(path),
+			),
+		);
+		const configs = new Map<string, TemplateConfig>();
+		for (const [path, module] of configPaths) {
+			const text = files.get(path);
+			if (text === undefined) continue;
+			configs.set(module, parse(path, text, parseTemplateConfig));
+			files.delete(path);
+		}
+		return { template, sources: files, configs };
 	};
 
 	return { sources: [source], entries, load, official: false };
@@ -654,12 +767,15 @@ const openRegistryAt = async (
 
 const MAX_PARALLEL_READS = 6;
 
+/** Read `paths` a few at a time. A read that resolves to undefined is a file the template does not ship. */
 const readSources = async (
 	templateId: string,
 	paths: string[],
-	read: (path: string) => Promise<string>,
+	read: (path: string) => Promise<string | undefined>,
 ): Promise<Array<[string, string]>> => {
-	const results: Array<[string, string]> = new Array(paths.length);
+	const results: Array<[string, string] | undefined> = new Array(
+		paths.length,
+	);
 	let next = 0;
 	let total = 0;
 	let stopped = false;
@@ -669,6 +785,7 @@ const readSources = async (
 			const path = paths[index];
 			try {
 				const text = await read(path);
+				if (text === undefined) continue;
 				total += Buffer.byteLength(text, "utf8");
 				if (total > MAX_TOTAL_BYTES) {
 					throw new RegistryError(
@@ -688,5 +805,5 @@ const readSources = async (
 			worker,
 		),
 	);
-	return results;
+	return results.filter((result) => result !== undefined);
 };

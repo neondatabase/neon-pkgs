@@ -10,7 +10,10 @@ packages:
 # no linux-x64 prebuild, so it must run its `install` (node-gyp) step to
 # compile `pty.node`; without this the psql-conformance tab-completion spec
 # cannot load it on Linux CI. Allow just that package to build.
+# bun's install step puts the binary of the platform in place. The tests of
+# @neon/verify and `neon verify` run it.
 onlyBuiltDependencies:
+    - bun
     - node-pty
 
 catalog:
@@ -24,3 +27,11 @@ catalog:
     console-fail-test: 0.5.0
     ws: ^8.21.2
     base64-js: ^1.5.1
+
+# The pinned upstream Durable Streams suite imports Vitest 4 at runtime.
+# Keep its runner and coverage provider together; other packages retain the default catalog.
+catalogs:
+    durable-streams:
+        vitest: 4.1.12
+        "@vitest/coverage-v8": 4.1.12
+        vite: 8.3.8

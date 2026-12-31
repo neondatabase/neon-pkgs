@@ -30,10 +30,31 @@ const LOG_SOURCES = Object.keys({
 	storage: true,
 	pg_endpoint: true,
 	neon_auth: true,
+	ai_gateway: true,
 } satisfies Record<
 	ProjectBranchLogSource,
 	true
 >) as readonly ProjectBranchLogSource[];
+
+// CLI-only plurals / spellings agents try first. Values stay in the SDK union
+// (and therefore in LOG_SOURCES) so the wire form never drifts.
+const LOG_SOURCE_ALIASES = {
+	functions: "function",
+} as const satisfies Record<string, ProjectBranchLogSource>;
+
+const LOG_SOURCE_CHOICES = [
+	...LOG_SOURCES,
+	...(Object.keys(LOG_SOURCE_ALIASES) as (keyof typeof LOG_SOURCE_ALIASES)[]),
+] as const;
+
+const parseLogSource = (raw: unknown): ProjectBranchLogSource | undefined => {
+	const value = single("source")(raw);
+	if (value === undefined) return undefined;
+	if (Object.prototype.hasOwnProperty.call(LOG_SOURCE_ALIASES, value)) {
+		return LOG_SOURCE_ALIASES[value as keyof typeof LOG_SOURCE_ALIASES];
+	}
+	return value as ProjectBranchLogSource;
+};
 
 const LOG_SORT_ORDERS = ["asc", "desc"] as const satisfies readonly NonNullable<
 	ProjectBranchLogsQueryRequest["sort_order"]
@@ -125,7 +146,7 @@ const CONTENT_FILTERS = [
 
 const scopeOptions = {
 	"project-id": {
-		describe: "Project ID",
+		describe: "Project ID (default: .neon, else NEON_PROJECT_ID)",
 		type: "string",
 		coerce: single("project-id"),
 	},
@@ -197,8 +218,8 @@ export const builder = (argv: yargs.Argv) =>
 						source: {
 							describe: "Only records emitted by this service",
 							type: "string",
-							choices: LOG_SOURCES,
-							coerce: single("source"),
+							choices: LOG_SOURCE_CHOICES,
+							coerce: parseLogSource,
 						},
 						"service-name": {
 							describe:
@@ -229,6 +250,7 @@ export const builder = (argv: yargs.Argv) =>
 							describe:
 								"Match the case-sensitive rendered message. Structured bodies are rendered as compact JSON.",
 							type: "string",
+							alias: "search",
 							coerce: single("body-contains"),
 						},
 						"trace-id": {
@@ -239,7 +261,7 @@ export const builder = (argv: yargs.Argv) =>
 						},
 						logql: {
 							describe:
-								"Raw LogQL expression (stream selectors and line filters only). Replaces the structured filters; the window, --limit, --sort-order and --cursor still apply.",
+								'Raw LogQL expression: a stream selector with line filters and string metadata filters, e.g. {entity_type="pg_endpoint"} | log_source="postgres". Parser stages and aggregations are unsupported. Replaces the structured filters; the window, --limit, --sort-order and --cursor still apply.',
 							type: "string",
 							coerce: single("logql"),
 						},
@@ -292,8 +314,8 @@ export const builder = (argv: yargs.Argv) =>
 							describe:
 								"Only consider records emitted by this service",
 							type: "string",
-							choices: LOG_SOURCES,
-							coerce: single("source"),
+							choices: LOG_SOURCE_CHOICES,
+							coerce: parseLogSource,
 						},
 						limit: {
 							describe:

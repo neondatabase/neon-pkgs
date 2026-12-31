@@ -1,8 +1,14 @@
 import type {
+	AutoRenewingSubscription,
+	AutoRenewOptions,
 	LiveQueryChange,
 	LiveQueryState,
 	MaterializedLiveQueryOptions,
 	MaterializedLiveQuerySubscription,
+	OnDemandLiveQueryOptions,
+	OnDemandLiveQuerySubscription,
+	PostgreSQLParsers,
+	QuerySealer,
 	RawLiveQueryOptions,
 	RawLiveQueryRow,
 	RawLiveQuerySubscription,
@@ -11,12 +17,18 @@ import type {
 	RealtimeLogEntry,
 	SealedLiveQuery,
 } from "@neon/realtime/client";
-import { createRealtimeClient } from "@neon/realtime/client";
+import {
+	createRealtimeClient,
+	defineParsers,
+	pgTypeOids,
+	QueryRefreshController,
+} from "@neon/realtime/client";
 import { collectionOptions, createCollection, DbClient } from "@tanstack/db";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
 	type RealtimeCollectionUtils,
 	realtimeCollectionOptions,
+	tanstackParsers,
 } from "./index.js";
 
 interface MessageRow {
@@ -26,6 +38,16 @@ interface MessageRow {
 
 const cleanups: Array<() => Promise<void>> = [];
 
+function parseSafeInt8Number(value: string): number {
+	const number = Number(value);
+	if (!Number.isSafeInteger(number)) {
+		throw new RangeError(
+			"int8 value exceeds JavaScript's safe integer range",
+		);
+	}
+	return number;
+}
+
 afterEach(async () => {
 	for (const cleanup of cleanups.splice(0)) await cleanup();
 	vi.restoreAllMocks();
@@ -33,6 +55,97 @@ afterEach(async () => {
 });
 
 describe("Realtime TanStack DB collection", () => {
+	it.each([
+		"1",
+		String(Number.MAX_SAFE_INTEGER),
+		String(Number.MIN_SAFE_INTEGER),
+	])("loads int8 number keys and counts using a matching parser (%s)", async (id) => {
+		const wire = wireClient(
+			defineParsers({
+				...tanstackParsers,
+				[pgTypeOids.int8]: parseSafeInt8Number,
+			}),
+		);
+		const collection = createCollection(
+			realtimeCollectionOptions({
+				id: "number-representations",
+				client: wire.client,
+				query: query<{ id: number; title: string; total: number }>(
+					"numbers",
+				),
+				getKey: (row) => row.id,
+			}),
+		);
+		cleanups.push(async () => {
+			await collection.cleanup();
+			wire.client.close();
+		});
+		const preload = collection.preload();
+		wire.baseline(pgTypeOids.int8, id, "42");
+		await preload;
+
+		expect(collection.status).toBe("ready");
+		expect(collection.get(Number(id))).toMatchObject({
+			id: Number(id),
+			total: 42,
+		});
+	});
+
+	it.each([
+		"9007199254740992",
+		"9007199254740993",
+		"-9007199254740992",
+	])("reports an unsafe int8 through the real client instead of rounding it (%s)", async (id) => {
+		const wire = wireClient(
+			defineParsers({
+				...tanstackParsers,
+				[pgTypeOids.int8]: parseSafeInt8Number,
+			}),
+		);
+		const subscription = wire.client.subscribe(
+			query<{ id: number; title: string }>("unsafe-number"),
+		);
+		cleanups.push(async () => wire.client.close());
+		wire.baseline(pgTypeOids.int8, id);
+
+		await eventually(() => {
+			expect(subscription.getState()).toMatchObject({
+				status: "error",
+				error: { code: "parser_error" },
+			});
+		});
+		expect(subscription.getSnapshot().data ?? []).toEqual([]);
+	});
+
+	it.each([
+		{ oid: 20, text: "9223372036854775807", value: 9223372036854775807n },
+		{ oid: 23, text: "2147483647", value: 2147483647 },
+	])("loads OID $oid values with the documented parser and string key", async ({
+		oid,
+		text,
+		value,
+	}) => {
+		const wire = wireClient(tanstackParsers);
+		const collection = createCollection(
+			realtimeCollectionOptions({
+				id: "integer-representations",
+				client: wire.client,
+				query: query<{ id: bigint | number; title: string }>("integer"),
+				getKey: (row) => String(row.id),
+			}),
+		);
+		cleanups.push(async () => {
+			await collection.cleanup();
+			wire.client.close();
+		});
+		const preload = collection.preload();
+		wire.baseline(oid, text);
+		await preload;
+
+		expect(collection.status).toBe("ready");
+		expect(collection.get(text)).toMatchObject({ id: value });
+	});
+
 	it("ignores moves in its unordered keyed collection without deleting rows", async () => {
 		const client = new TestClient<MessageRow>();
 		const collection = createTestCollection(client);
@@ -194,6 +307,72 @@ describe("Realtime TanStack DB collection", () => {
 			expect(collection.has(2)).toBe(false);
 			expect(collection.get(3)).toMatchObject({ id: 3, title: "three" });
 		});
+	});
+
+	it("applies an update whose rows exchange collection keys as a whole", async () => {
+		const client = new TestClient<MessageRow>();
+		const collection = createTestCollection(client);
+		const preload = collection.preload();
+		client.latest().reset([
+			{ rowId: "a", row: { id: 1, title: "a" } },
+			{ rowId: "b", row: { id: 2, title: "b" } },
+			{ rowId: "c", row: { id: 3, title: "c" } },
+		]);
+		await preload;
+
+		// Row IDs a and b swap their IDs, and c takes the ID d gives up.
+		client.latest().batch(
+			[
+				{ type: "upsert", rowId: "a", row: { id: 2, title: "a" } },
+				{ type: "upsert", rowId: "b", row: { id: 1, title: "b" } },
+				{ type: "upsert", rowId: "d", row: { id: 4, title: "d" } },
+			],
+			["42"],
+		);
+		await expect(collection.utils.awaitTxId("42")).resolves.toBe(true);
+		client.latest().batch(
+			[
+				{ type: "remove", rowId: "d" },
+				{ type: "upsert", rowId: "c", row: { id: 4, title: "c" } },
+			],
+			["43"],
+		);
+		await expect(collection.utils.awaitTxId("43")).resolves.toBe(true);
+
+		await eventually(() => {
+			expect(collection.get(1)).toMatchObject({ title: "b" });
+			expect(collection.get(2)).toMatchObject({ title: "a" });
+			expect(collection.has(3)).toBe(false);
+			expect(collection.get(4)).toMatchObject({ title: "c" });
+		});
+		expect(collection.health.error).toBeNull();
+	});
+
+	it("stops without writing an update that leaves one key with two rows", async () => {
+		const client = new TestClient<MessageRow>();
+		const collection = createTestCollection(client);
+		const preload = collection.preload();
+		client.latest().reset([
+			{ rowId: "a", row: { id: 1, title: "a" } },
+			{ rowId: "b", row: { id: 2, title: "b" } },
+		]);
+		await preload;
+
+		client.latest().batch(
+			[
+				{ type: "upsert", rowId: "c", row: { id: 3, title: "c" } },
+				{ type: "upsert", rowId: "a", row: { id: 2, title: "a" } },
+			],
+			["42"],
+		);
+
+		expect(collection.health.error?.cause).toMatchObject({
+			message: "Realtime upserted an existing key: 2",
+		});
+		expect(collection.get(1)).toMatchObject({ title: "a" });
+		expect(collection.get(2)).toMatchObject({ title: "b" });
+		expect(collection.has(3)).toBe(false);
+		expect(client.latest().unsubscribed).toBe(true);
 	});
 
 	it("remembers transactions that arrive before awaitTxId", async () => {
@@ -395,6 +574,22 @@ describe("Realtime TanStack DB collection", () => {
 		expect(collection.get(1)).toMatchObject({ title: "one" });
 		expect(collection.health.error?.cause).toBe(failure);
 		expect(collection.health.failureReason).toBeNull();
+		expect(client.latest().unsubscribed).toBe(true);
+	});
+
+	it("still rejects unknown removals for an eager collection", async () => {
+		const client = new TestClient<MessageRow>();
+		const collection = createTestCollection(client);
+		const preload = collection.preload();
+		client.latest().reset([{ rowId: "a", row: { id: 1, title: "one" } }]);
+		await preload;
+
+		client.latest().batch([{ type: "remove", rowId: "unseen" }], ["42"]);
+
+		expect(collection.health.error?.message).toBe(
+			"Realtime deleted an unknown row ID: unseen",
+		);
+		expect(collection.get(1)?.title).toBe("one");
 		expect(client.latest().unsubscribed).toBe(true);
 	});
 
@@ -820,7 +1015,7 @@ function identity<T>(value: T): T {
 }
 
 /** Fake transport only: subscriptions, decoding, and reconciliation are real. */
-function wireClient() {
+function wireClient(parsers?: PostgreSQLParsers) {
 	const listeners = new Map<
 		string,
 		(event: { readonly data: unknown }) => void
@@ -841,6 +1036,7 @@ function wireClient() {
 	vi.stubGlobal("WebSocket", FakeWebSocket);
 	const client = createRealtimeClient({
 		url: "ws://live.test",
+		parsers,
 	});
 	const receive = (message: object) => {
 		listeners.get("message")?.({ data: JSON.stringify(message) });
@@ -848,7 +1044,7 @@ function wireClient() {
 	return {
 		client,
 		receive,
-		baseline: () => {
+		baseline: (idTypeOid = 23, id = "1", total?: string) => {
 			receive({ type: "ready" });
 			receive({
 				type: "subscribed",
@@ -857,13 +1053,28 @@ function wireClient() {
 				epoch: "1",
 				first_sequence: "1",
 				columns: [
-					{ name: "id", type_oid: 23, typmod: -1, codec: "pg_text" },
+					{
+						name: "id",
+						type_oid: idTypeOid,
+						typmod: -1,
+						codec: "pg_text",
+					},
 					{
 						name: "title",
 						type_oid: 25,
 						typmod: -1,
 						codec: "pg_text",
 					},
+					...(total === undefined
+						? []
+						: [
+								{
+									name: "total",
+									type_oid: 20,
+									typmod: -1,
+									codec: "pg_text",
+								},
+							]),
 				],
 			});
 			const target = {
@@ -873,6 +1084,7 @@ function wireClient() {
 			};
 			receive({
 				type: "baseline_sync_start",
+				scope: { kind: "all" },
 				...target,
 				mvcc: { xmin: "1", xmax: "2", xip: [] },
 			});
@@ -880,7 +1092,16 @@ function wireClient() {
 				type: "baseline_sync_batch",
 				...target,
 				index: 0,
-				rows: [{ row_key: "a".repeat(64), values: ["1", "before"] }],
+				rows: [
+					{
+						row_key: "a".repeat(64),
+						values: [
+							id,
+							"before",
+							...(total === undefined ? [] : [total]),
+						],
+					},
+				],
 			});
 			receive({ type: "baseline_sync_end", ...target, batch_count: 1 });
 		},
@@ -888,6 +1109,10 @@ function wireClient() {
 }
 
 class TestClient<Row extends object> implements RealtimeClient {
+	subscribePaginated: RealtimeClient["subscribePaginated"] = () => {
+		throw new Error("Test client does not support paginated subscriptions");
+	};
+
 	readonly subscriptions: TestRawSubscription<Row>[] = [];
 	constructor(
 		private readonly initialState: LiveQueryState = {
@@ -898,29 +1123,64 @@ class TestClient<Row extends object> implements RealtimeClient {
 	) {}
 
 	subscribe<CurrentRow>(
+		options: OnDemandLiveQueryOptions<CurrentRow> &
+			AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<OnDemandLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		options: MaterializedLiveQueryOptions<CurrentRow> &
+			AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<MaterializedLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		options: { materialize: false } & AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<RawLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		query: SealedLiveQuery<CurrentRow>,
+		options: OnDemandLiveQueryOptions<CurrentRow> &
+			AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<OnDemandLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		query: SealedLiveQuery<CurrentRow>,
+		options: OnDemandLiveQueryOptions<CurrentRow>,
+	): OnDemandLiveQuerySubscription<CurrentRow>;
+	subscribe<CurrentRow>(
+		query: SealedLiveQuery<CurrentRow>,
+		options: MaterializedLiveQueryOptions<CurrentRow> &
+			AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<MaterializedLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		query: SealedLiveQuery<CurrentRow>,
+		options: RawLiveQueryOptions<CurrentRow> & AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<RawLiveQuerySubscription<CurrentRow>>;
+
+	subscribe<CurrentRow>(
 		_query: SealedLiveQuery<CurrentRow>,
 		_options?: MaterializedLiveQueryOptions<CurrentRow>,
 	): MaterializedLiveQuerySubscription<CurrentRow>;
 	subscribe<CurrentRow>(
 		_query: SealedLiveQuery<CurrentRow>,
-		_options: RawLiveQueryOptions,
+		_options: RawLiveQueryOptions<CurrentRow>,
 	): RawLiveQuerySubscription<CurrentRow>;
 	subscribe<CurrentRow>(
-		query: SealedLiveQuery<CurrentRow>,
+		query: SealedLiveQuery<CurrentRow> | AutoRenewOptions<CurrentRow>,
 		options?:
 			| MaterializedLiveQueryOptions<CurrentRow>
-			| RawLiveQueryOptions,
+			| RawLiveQueryOptions<CurrentRow>
+			| OnDemandLiveQueryOptions<CurrentRow>,
 	):
 		| MaterializedLiveQuerySubscription<CurrentRow>
-		| RawLiveQuerySubscription<CurrentRow> {
+		| RawLiveQuerySubscription<CurrentRow>
+		| OnDemandLiveQuerySubscription<CurrentRow> {
+		if (!("capability" in query))
+			throw new Error("Test client expects an explicit sealed query");
 		const failure = this.subscribeFailures.shift();
 		if (failure) throw failure;
-		if (options?.materialize !== false) {
+		if (options?.materialize !== false || options?.mode === "on-demand") {
 			throw new Error("Test client expects a raw subscription");
 		}
 		const subscription = new TestRawSubscription<CurrentRow>(
 			query,
 			this.initialState,
+			options.sealer,
 		);
 		this.subscriptions.push(
 			subscription as unknown as TestRawSubscription<Row>,
@@ -938,6 +1198,7 @@ class TestClient<Row extends object> implements RealtimeClient {
 }
 
 class TestRawSubscription<Row> implements RawLiveQuerySubscription<Row> {
+	getColumns = () => undefined;
 	private readonly appliedTxids = new Set<string>();
 	private readonly txWaiters = new Map<
 		string,
@@ -960,12 +1221,30 @@ class TestRawSubscription<Row> implements RawLiveQuerySubscription<Row> {
 	}> = [];
 	unsubscribed = false;
 	private currentState: LiveQueryState;
+	private readonly refresh: QueryRefreshController<Row>;
 
 	constructor(
 		readonly query: SealedLiveQuery<Row>,
 		initialState: LiveQueryState,
+		sealer?: QuerySealer<Row>,
 	) {
 		this.currentState = initialState;
+		this.refresh = new QueryRefreshController({
+			query,
+			refreshQuery: sealer?.seal,
+			renewSubscription: (replacement) => this.renew(replacement),
+			onRefreshExhausted: (error) =>
+				this.state({
+					status: "error",
+					error: Object.assign(
+						error instanceof Error
+							? error
+							: new Error(String(error)),
+						{ code: "QUERY_REFRESH_FAILED", retryable: false },
+					),
+				}),
+			subscription: this,
+		});
 	}
 
 	getState = (): LiveQueryState => this.currentState;
@@ -1007,7 +1286,13 @@ class TestRawSubscription<Row> implements RawLiveQuerySubscription<Row> {
 		this.state({ status: "connecting", error: undefined });
 	};
 
+	autoRenew = (): (() => void) => {
+		this.refresh.start();
+		return () => this.refresh.stop();
+	};
+
 	unsubscribe = (): void => {
+		this.refresh.stop();
 		this.unsubscribed = true;
 		this.currentState = { status: "closed", error: undefined };
 		this.rejectWaiters(new Error("Live-query subscription is closed"));
@@ -1072,10 +1357,10 @@ class SilentWebSocket {
 	}
 }
 
-function query(
+function query<Row = MessageRow>(
 	queryId: string,
 	secondsFromNow = 3_000,
-): SealedLiveQuery<MessageRow> {
+): SealedLiveQuery<Row> {
 	return {
 		capability: compactJwe(queryId),
 		queryFingerprint: "11".repeat(32),

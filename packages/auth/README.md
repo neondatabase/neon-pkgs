@@ -81,7 +81,7 @@ await auth.signIn.email({
 });
 
 // Get session
-const session = await auth.getSession();
+const { data } = await auth.getSession(); // { session, user }, or null when signed out
 
 // Sign out
 await auth.signOut();
@@ -109,7 +109,8 @@ You can optionally specify an adapter to change the API style. This is useful fo
 Use this adapter if you're migrating from Supabase or prefer the Supabase API style:
 
 ```typescript
-import { createAuthClient, SupabaseAuthAdapter } from '@neon/auth';
+import { createAuthClient } from '@neon/auth';
+import { SupabaseAuthAdapter } from '@neon/auth/vanilla/adapters';
 
 const auth = createAuthClient('https://your-auth-server.com', {
   adapter: SupabaseAuthAdapter(),
@@ -189,7 +190,19 @@ A consent page reads the client from the URL and answers with `oauth2.consent`:
 ```tsx
 'use client';
 import { useEffect, useState } from 'react';
+import type { AuthHttpError } from '@neon/auth';
 import { auth } from '@/lib/auth/client';
+
+// A failed OAuth request throws an error whose `oauthError` is the RFC 6749 `error` code (for example
+// `invalid_grant`) and `oauthErrorDescription` is the server's `error_description`. The description is meant
+// for developers, so log it and show your own text chosen from the code.
+function messageFor(e: unknown): string {
+  const { oauthError, oauthErrorDescription } = (e ?? {}) as Partial<AuthHttpError>;
+  if (oauthErrorDescription) console.error(oauthError, oauthErrorDescription);
+  return oauthError === 'invalid_grant'
+    ? 'This request has expired. Go back to the app and start again.'
+    : 'This request could not be completed. Go back to the app and try again.';
+}
 
 export default function ConsentPage() {
   const [scope, setScope] = useState<string | null>(null);
@@ -203,13 +216,13 @@ export default function ConsentPage() {
     auth.oauth2
       .publicClient({ query: { client_id: params.get('client_id') ?? '' } })
       .then(({ data }) => setClient(data))
-      .catch(() => setError('This request could not be completed. Go back to the app and try again.'));
+      .catch((e: unknown) => setError(messageFor(e)));
   }, []);
 
   const answer = (accept: boolean) =>
     auth.oauth2
       .consent({ accept })
-      .catch(() => setError('This request could not be completed. Go back to the app and try again.'));
+      .catch((e: unknown) => setError(messageFor(e)));
 
   if (error) return <p role="alert">{error}</p>;
 
@@ -241,20 +254,20 @@ The browser client's `oauth2.*` mirrors the full plugin. Neon mounts these endpo
 
 ## Anonymous Access
 
-Enable `allowAnonymous` to let unauthenticated users access data via RLS policies:
+`getAnonymousToken()` returns a JWT for visitors who are not signed in. Use the token of the session when there is one:
 
 ```typescript
 import { createAuthClient } from '@neon/auth';
 
-const auth = createAuthClient('https://your-auth-server.com', {
-  allowAnonymous: true, // Enable anonymous data access
-});
+const auth = createAuthClient('https://your-auth-server.com');
 
-// Get token - returns anonymous token if no user session exists
-const token = await auth.getJWTToken?.();
+const { data: session } = await auth.getSession();
+const token = session?.session.token ?? (await auth.getAnonymousToken()).data?.token;
 ```
 
-This is useful when you want to allow read-only public access to certain data while still enforcing RLS policies.
+The Data API runs a request with the anonymous token as the Postgres role `anonymous`, so visitors read only what your grants and RLS policies give that role.
+
+With `SupabaseAuthAdapter`, `await auth.getJWTToken(true)` does the same in one call. `createClient` from [`@neon/neon-js`](../neon-js#anonymous-access) sends the right token with every request when you set `auth.allowAnonymous`.
 
 ## API Reference
 
@@ -265,7 +278,6 @@ Factory function to create an auth client.
 **Parameters:**
 - `url` - The auth service URL (required)
 - `config.adapter` - Optional adapter factory function (e.g., `SupabaseAuthAdapter()`)
-- `config.allowAnonymous` - When `true`, returns an anonymous token if no user session exists (default: `false`)
 
 **Returns:** The adapter's public API (varies by adapter type)
 
@@ -276,6 +288,7 @@ Factory function to create an auth client.
 - `signUp.email(credentials)` - Create new user
 - `signOut()` - Sign out current user
 - `getSession()` - Get current session
+- `getAnonymousToken()` - Get a JWT for a visitor who is not signed in
 
 ### SupabaseAuthAdapter API
 
@@ -287,6 +300,7 @@ Provides a Supabase-compatible API:
 - `signOut()` - Sign out current user
 - `getSession()` - Get current session
 - `getUser()` - Get current user
+- `getJWTToken(allowAnonymous)` - Get the JWT of the session. Without a session, returns an anonymous JWT for `true` and `null` for `false`
 - `updateUser(attributes)` - Update user metadata
 - `getUserIdentities()` - Get linked OAuth identities
 - `linkIdentity(credentials)` - Link OAuth provider
@@ -332,7 +346,7 @@ See the [Next.js Setup Guide](./NEXT-JS.md) for comprehensive documentation incl
 - Setting up auth server instance with `createNeonAuth()` for handler, middleware and api methods  
 - Client-side auth with `createAuthClient()` for client components
 - Setting up Better Auth UI 1.7 (`AuthProvider`, `<Auth>`, `<Settings>`) with the shadcn CLI
-- Protecting routes with `auth.middleware({ loginUrl, publicRoutes })`
+- Protecting routes with `auth.middleware({ loginUrl, publicRoutes, basePath })`
 - Using `authClient.useSession()` hook in client components
 
 ## Server toolkit (for framework adapter authors)
@@ -365,6 +379,60 @@ their framework's cookie/header APIs. The bundled Next.js adapter is the
 reference implementation; see [`BUILDING-AN-ADAPTER.md`](./BUILDING-AN-ADAPTER.md)
 for a walkthrough.
 
+### Effect
+
+`@neon/auth/effect` adds Neon Auth to an [Effect](https://effect.website) `HttpApi`. It needs `effect` 4.1 or later, an optional peer.
+
+```typescript
+import { Auth, Authenticated, CurrentUser } from '@neon/auth/effect';
+import { Effect, Layer, Schema } from 'effect';
+import { HttpRouter, HttpServer } from 'effect/http';
+import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup } from 'effect/http-api';
+
+const api = HttpApi.make('app').add(
+  HttpApiGroup.make('me')
+    .add(HttpApiEndpoint.get('email', '/me', { success: Schema.String }))
+    .middleware(Authenticated)
+);
+
+const me = HttpApiBuilder.group(api, 'me', (handlers) =>
+  handlers.handle('email', () => Effect.map(CurrentUser, (user) => user.email))
+);
+
+const app = Layer.merge(HttpApiBuilder.layer(api).pipe(Layer.provide(me)), Auth.routes).pipe(
+  Layer.provide(Auth.layer({ origins: ['https://app.example.com'] })),
+  Layer.provide(HttpServer.layerServices)
+);
+
+export const { handler } = HttpRouter.toWebHandler(app);
+```
+
+| Export | What it does |
+| --- | --- |
+| `Authenticated` | Middleware for endpoints that need a user. Answers 401 without one, 403 for a write from an origin that is not allowed, 412 for another user, and 503 when Neon Auth cannot be reached |
+| `CurrentUser` | The user in a handler: `id`, `email`, `name` and `emailVerified`, which is missing when a bearer token does not carry it |
+| `WrongUser` | The error that answers 412 |
+| `Auth.layer({ origins })` | Backs `Authenticated` with the session cookie. Reads `NEON_AUTH_BASE_URL` and `NEON_AUTH_COOKIE_SECRET` |
+| `Auth.routes` | Serves the Neon Auth API under `/api/auth`, with `Cache-Control: no-store` |
+| `Authenticated.layerToken` | Backs `Authenticated` with a bearer token. Reads `NEON_AUTH_BASE_URL` and `NEON_AUTH_JWKS_URL` |
+
+Anyone can sign up with an email that is not theirs, so check that `emailVerified` is `true` before you use `email` for access, such as an invitation.
+
+`origins` lists the exact origins whose pages may write with the session cookie. Any other `POST`, `PUT`, `PATCH` or `DELETE` answers 403 and logs the origin, so include the one you develop on. When a page is on a different origin than the API, merge CORS headers into `app` as well:
+
+```typescript
+HttpRouter.cors({
+  allowedOrigins: origins,
+  credentials: true,
+});
+```
+
+The page and the API have to be on the same site, such as `app.example.com` and `api.example.com`, because browsers keep the cookie from other sites.
+
+The browser sends the cookie only to the host of the API. Other Functions accept a token instead. The page gets one from `GET /api/auth/token`, sends it as `Authorization: Bearer <token>`, and asks again when it expires after 15 minutes.
+
+A request can carry the ID of the user it was made for in `x-expected-user-id`. It answers 412 with `{ "_tag": "WrongUser" }` when somebody else is signed in, for example through a second tab.
+
 ## UI Components
 
 Pre-built sign-in, sign-up, settings, and user menu components come from [Better Auth UI](https://better-auth-ui.com) 1.7: `@better-auth-ui/core` and `@better-auth-ui/react` provide the data layer, and `npx shadcn add` copies the components into your app. `@neon/auth` works with them directly: pass `createAuthClient()` as `authClient`, with no adapter. The deprecated `@neondatabase/auth-ui` is not needed.
@@ -373,7 +441,7 @@ Pre-built sign-in, sign-up, settings, and user menu components come from [Better
 npm i @neon/auth @better-auth-ui/core @better-auth-ui/react @tanstack/react-query
 npx shadcn@latest init
 npx shadcn@latest add @better-auth-ui/auth @better-auth-ui/settings @better-auth-ui/user-button
-npm i better-auth@~1.7.12
+npm i better-auth@~1.7.31
 ```
 
 Run the last command after your final `shadcn add`: the registry items list a bare `better-auth`, which installs the npm `latest` tag (which can be a pre-release) as a second copy. Don't add `overrides` or exact pins, and don't call `betterAuth()`: Neon hosts the auth server.

@@ -1,0 +1,25 @@
+{
+	"extends": "../../tsconfig.base.json",
+	"compilerOptions": {
+		"target": "ES2023",
+		"noUncheckedIndexedAccess": true,
+		"exactOptionalPropertyTypes": true,
+		"verbatimModuleSyntax": true,
+		"noUnusedLocals": true,
+		"noUnusedParameters": true,
+		"types": [
+			"node"
+		],
+		"lib": [
+			"ES2024",
+			"DOM",
+			"DOM.Iterable"
+		]
+	},
+	"include": [
+		"src",
+		"tsdown.config.ts",
+		"vitest.config.ts",
+		"vitest.neon.config.ts"
+	]
+}

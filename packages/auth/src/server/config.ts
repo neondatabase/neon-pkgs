@@ -106,6 +106,15 @@ export type NeonAuthMiddlewareConfig = NeonAuthConfig & {
 	 */
 	publicRoutes?: string[];
 	/**
+	 * Path the auth route handler is mounted at, which is also where the auth
+	 * client sends its requests. Requests under it skip authentication, and the
+	 * middleware leaves their session verifier to the route handler so the
+	 * client sees the server's own response. Must start with `/`, name a route
+	 * other than `/`, contain no `?` or `#`, and have no trailing slash.
+	 * @default '/api/auth'
+	 */
+	basePath?: string;
+	/**
 	 * Pre-resolved sink from {@link resolveNeonAuthLogging}. Set by {@link createNeonAuth} so middleware shares the same logging configuration as the API handler without resolving per request.
 	 */
 	log?: ResolvedNeonAuthLogging;
@@ -127,6 +136,27 @@ export function validateCookieConfig(cookies: SessionCookieConfig): void {
 
 	if (cookies.sessionDataTtl !== undefined && cookies.sessionDataTtl <= 0) {
 		throw new Error(ERRORS.INVALID_SESSION_DATA_TTL);
+	}
+}
+
+/**
+ * Validates the middleware `basePath`. `'/'` is rejected because every path
+ * would then count as the auth API and skip authentication. A `?` or `#`
+ * starts a query or fragment, which never appears in a pathname, so such a
+ * value could never match. A trailing slash is rejected so that the value is
+ * exactly the mount prefix: adapters strip it from request paths by length,
+ * and `/auth/` would also take the first character of the endpoint with it.
+ */
+export function validateBasePath(basePath: string): void {
+	if (
+		!basePath.startsWith("/") ||
+		!/[^/]/.test(basePath) ||
+		/[?#]/.test(basePath) ||
+		basePath.endsWith("/")
+	) {
+		throw new Error(
+			`${ERRORS.INVALID_BASE_PATH}: ${JSON.stringify(basePath)}`,
+		);
 	}
 }
 

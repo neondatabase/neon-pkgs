@@ -263,7 +263,7 @@ await client.auth.signIn.social({
 
 ```typescript
 // Get current session
-const session = await client.auth.getSession();
+const { data } = await client.auth.getSession(); // { session, user }, or null when signed out
 
 // Sign out
 await client.auth.signOut();

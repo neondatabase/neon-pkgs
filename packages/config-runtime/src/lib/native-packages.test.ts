@@ -10,11 +10,14 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import {
 	assertZipWithinLimits,
+	DEFAULT_ARCHIVE_LIMITS,
+	enforceLimits,
 	type NativeTraceDeps,
 	RUNTIME_TARGET,
 	RUNTIME_TARGET_LABEL,
 	traceNativePackages,
 } from "./native-packages.js";
+import { PYTHON_BUNDLE_LIMITS } from "./python/bundle.js";
 
 /**
  * These cases shell out to `npm` and reach a registry. They run by default rather than
@@ -90,6 +93,60 @@ describe("runtime target", () => {
 			libc: "glibc",
 		});
 		expect(RUNTIME_TARGET_LABEL).toBe("linux-arm64 (glibc)");
+	});
+});
+
+describe("DEFAULT_ARCHIVE_LIMITS", () => {
+	const MiB = 1024 ** 2;
+
+	test("Node and Python match the SDK's FunctionDeployRequest.zip contract", () => {
+		// The API publishes these limits in prose, not as schema constraints.
+		const spec = JSON.parse(
+			readFileSync(
+				new URL("../../../sdk/spec/neon-openapi.json", import.meta.url),
+				"utf8",
+			),
+		);
+		const contract =
+			spec.components.schemas.FunctionDeployRequest.properties.zip.description.replace(
+				/\s+/g,
+				" ",
+			);
+		const { maxZipBytes, maxTotalBytes, maxEntries } =
+			DEFAULT_ARCHIVE_LIMITS;
+		const extracted = `${maxTotalBytes / (1024 * MiB)} GiB`;
+		expect(contract).toContain(
+			`limited to ${maxZipBytes / MiB} MiB compressed and ${extracted} extracted, with at most ${maxEntries.toLocaleString("en-US")} entries`,
+		);
+		expect(contract).toContain(
+			`A single file may be as large as the whole ${extracted}.`,
+		);
+		expect(PYTHON_BUNDLE_LIMITS).toEqual(DEFAULT_ARCHIVE_LIMITS);
+	});
+
+	test("accepts a large prebuilt archive and a single large executable", () => {
+		// Only lengths matter to validation. Reuse views rather than compressing hundreds of MiB.
+		const binary = new Uint8Array(194 * MiB);
+		const entries = {
+			"index.mjs": binary.subarray(0, MiB),
+			"assets.bin": binary.subarray(0, 79 * MiB),
+		};
+		enforceLimits("app", entries);
+		assertZipWithinLimits("app", binary.subarray(0, 70 * MiB), entries);
+		enforceLimits("app", { "bin/tool": binary });
+	});
+
+	test("allows one file to use the full extracted budget, but not one byte more", () => {
+		const limits = { ...DEFAULT_ARCHIVE_LIMITS, maxTotalBytes: 1024 };
+		const entries = { "file.bin": new Uint8Array(1024) };
+		enforceLimits("app", entries, limits);
+		expect(() =>
+			enforceLimits(
+				"app",
+				{ ...entries, extra: new Uint8Array(1) },
+				limits,
+			),
+		).toThrow(/uncompressed; the limit is/);
 	});
 });
 
@@ -1038,11 +1095,6 @@ describe("traceNativePackages", () => {
 				slug: "resize",
 				packages: ["sharp"],
 				projectDir: dir,
-				limits: {
-					maxZipBytes: 64 * 1024 * 1024,
-					maxTotalBytes: 256 * 1024 * 1024,
-					maxEntries: 16384,
-				},
 			});
 			const names = Object.keys(entries);
 

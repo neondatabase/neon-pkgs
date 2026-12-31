@@ -4,7 +4,6 @@
 export type {
 	NeonAuth,
 	NeonAuthAdapter,
-	NeonAuthConfig,
 	NeonAuthPublicApi,
 	ReactBetterAuthClient,
 	VanillaBetterAuthClient,
@@ -26,6 +25,7 @@ export type {
 	CreateClientExternalConfig,
 	CreateClientExternalDataApiConfig,
 	CreateClientStringOptions,
+	NeonAuthConfig,
 	NeonDataApiTokenProvider,
 } from "./client/client-factory";
 export { createClient } from "./client/client-factory";

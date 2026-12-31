@@ -1,5 +1,7 @@
 import type { Options } from "yargs";
 
+import { didYouMean, REDACTED_INVALID_VALUE } from "./errors.js";
+
 /**
  * Every Neon service a `--service` flag can name, spelled the way a user types it — one
  * vocabulary for the whole CLI.
@@ -26,6 +28,7 @@ export const NEON_SERVICES = [
 	"object-storage",
 	"ai-gateway",
 	"realtime",
+	"search",
 ] as const;
 export type NeonService = (typeof NEON_SERVICES)[number];
 
@@ -38,6 +41,7 @@ export const NEON_SERVICE_LABELS: Readonly<Record<NeonService, string>> = {
 	functions: "Functions",
 	"ai-gateway": "AI Gateway",
 	realtime: "Realtime",
+	search: "Lakebase Search",
 };
 
 /**
@@ -75,9 +79,12 @@ export type ParseServicesOptions<Selection extends NeonService = NeonService> =
  * Parse the raw values of a services flag into a canonical selection.
  *
  * Accepts the flag repeated (`-s auth -s postgres`) and comma-separated
- * (`-s auth,postgres`), since both read naturally and users will try either. The result is
- * deduplicated and sorted into {@link NEON_SERVICES} order, so what a command does never
- * depends on typing order.
+ * (`-s auth,postgres`), since both read naturally and users will try either. Whitespace also
+ * separates: PowerShell reads an unquoted `auth,postgres` as an array, and npm's `.ps1` shim
+ * hands it to the CLI as the single value `auth postgres`.
+ *
+ * The result is deduplicated and sorted into {@link NEON_SERVICES} order, so what a command
+ * does never depends on typing order.
  *
  * An unrecognized name is rejected rather than dropped: a typo would otherwise act on
  * everything *except* the service that was asked for, and report success. A name that is a
@@ -92,8 +99,7 @@ export const parseServices = <const Selection extends NeonService>(
 	const supported = `Supported values: ${allowed.join(", ")}.`;
 
 	const names = raw
-		.flatMap((value) => value.split(","))
-		.map((name) => name.trim())
+		.flatMap((value) => value.split(/[\s,]+/))
 		.filter((name) => name !== "");
 
 	if (names.length === 0) {
@@ -115,7 +121,7 @@ export const parseServices = <const Selection extends NeonService>(
 	);
 	if (unsupported.length > 0) {
 		throw new Error(
-			`${unsupportedMessage(unsupported, flag)} ${supported}`,
+			`${unsupportedMessage(unsupported, allowed, flag)} ${supported}`,
 		);
 	}
 
@@ -129,10 +135,12 @@ export const parseServices = <const Selection extends NeonService>(
 /**
  * The sentences explaining why a selection was refused. A real Neon service this command
  * cannot act on is a different mistake from a typo — different cause, different fix — so the
- * two are never answered with the same word.
+ * two are never answered with the same word. Only a real service is named; anything else is
+ * redacted, since it could be a secret pasted into the wrong flag.
  */
 const unsupportedMessage = (
 	unsupported: readonly string[],
+	allowed: readonly NeonService[],
 	flag: string,
 ): string => {
 	const known = unsupported.filter((name): name is NeonService =>
@@ -143,7 +151,7 @@ const unsupportedMessage = (
 	);
 	return [
 		unknown.length > 0
-			? `Unknown service${unknown.length === 1 ? "" : "s"} ${unknown.join(", ")}.`
+			? `Unknown service${unknown.length === 1 ? "" : "s"} ${unknown.map(() => REDACTED_INVALID_VALUE).join(", ")}.${didYouMean(unknown, allowed)}`
 			: undefined,
 		...known.map(
 			(service) => `${service} is not something ${flag} can select.`,

@@ -55,6 +55,17 @@ const isolatedAgentEnv = (
 	APPDATA: join(home, "AppData"),
 	CODEX_HOME: join(home, ".codex"),
 	NEON_API_KEY: undefined,
+	// Every getCliAgent marker: with one, a signed-out `init -y` starts a browser sign-in.
+	CURSOR_AGENT: undefined,
+	AI_AGENT: undefined,
+	CODEX_CI: undefined,
+	KILO: undefined,
+	QWEN_CODE: undefined,
+	COPILOT_CLI: undefined,
+	ANTIGRAVITY_AGENT: undefined,
+	AMP_CURRENT_THREAD_ID: undefined,
+	CLINE_ACTIVE: undefined,
+	OPENCLAW_SHELL: undefined,
 	CLAUDECODE: undefined,
 	CLAUDE_CODE_CHILD_SESSION: undefined,
 	CODEX: undefined,
@@ -304,6 +315,63 @@ describe("e2e — neon init", () => {
 				expect(Object.keys(manifest.dependencies)).toEqual(
 					expect.arrayContaining(["@neon/config", "@neon/env"]),
 				);
+				const envLocal = readFileSync(
+					join(dirs.cwd, ".env.local"),
+					"utf8",
+				);
+				for (const key of [
+					"DATABASE_URL",
+					"NEON_AUTH_BASE_URL",
+					"NEON_AUTH_JWKS_URL",
+				]) {
+					expect(envLocal).toMatch(new RegExp(`^${key}=`, "m"));
+				}
+			} finally {
+				await deleteProject(projectId);
+			}
+		},
+	);
+
+	e2eTest(
+		"--services pulls a declared service the branch already has",
+		async ({ track }) => {
+			const dirs = scratch();
+			const projectId = await createProject({
+				name: uniqueProjectName("cli-init-services"),
+			});
+			track(projectId);
+			try {
+				const { branches } = await apiRequest<{
+					branches: Array<{ id: string; default: boolean }>;
+				}>(`/projects/${projectId}/branches`);
+				const branch = branches.find((candidate) => candidate.default);
+				if (!branch)
+					throw new Error(`${projectId} has no default branch`);
+				await enableNeonAuth(projectId, branch.id);
+
+				const result = await runCli(
+					[
+						"init",
+						"-y",
+						"--no-agent-setup",
+						"--package-manager",
+						"npm",
+						"--services",
+						"auth",
+						"--project-id",
+						projectId,
+						...orgArgs(),
+					],
+					{
+						configDir: dirs.configDir,
+						contextFile: dirs.contextFile,
+						cwd: dirs.cwd,
+						json: false,
+						env: isolatedAgentEnv(dirs.home),
+					},
+				);
+				const output = `${result.stderr}\n${result.stdout}`;
+				expect(result.code, output).toBe(0);
 				const envLocal = readFileSync(
 					join(dirs.cwd, ".env.local"),
 					"utf8",

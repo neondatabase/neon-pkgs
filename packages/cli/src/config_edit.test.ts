@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { type ConfigEdit, editNeonConfig } from "./config_edit.js";
+import {
+	type ConfigEdit,
+	declaredBucket,
+	editNeonConfig,
+	mergeNeonConfigs,
+} from "./config_edit.js";
 import { CONFIG_INIT_SERVICES, renderNeonConfig } from "./config_template.js";
 
 const fn = (slug: string): ConfigEdit => ({
@@ -9,7 +14,9 @@ const fn = (slug: string): ConfigEdit => ({
 	name: "Send Email",
 	source: `./functions/${slug}.ts`,
 });
-const service = (name: "auth" | "data-api" | "ai-gateway"): ConfigEdit => ({
+const service = (
+	name: "auth" | "data-api" | "search" | "ai-gateway",
+): ConfigEdit => ({
 	kind: "service",
 	service: name,
 });
@@ -106,13 +113,32 @@ describe("editNeonConfig on the starter policy", () => {
 		);
 	});
 
-	it("declares a function's env from process.env", () => {
+	it("declares a function's env with value and required", () => {
 		const sendemail = {
 			kind: "function",
 			slug: "sendemail",
 			name: "Send Email",
 			source: "./functions/sendemail.ts",
-			env: ["RESEND_API_KEY"],
+			env: [
+				{ name: "RESEND_API_KEY", required: true },
+				{ name: "RESEND_REPLY_TO", required: false },
+				{ name: "SENTRY_DSN", required: "default-branch" },
+			],
+		} as const;
+		const { source } = editNeonConfig(STARTER, sendemail);
+		expect(source).toContain(
+			'sendemail: { name: "Send Email", source: "./functions/sendemail.ts", env: { RESEND_API_KEY: { value: process.env.RESEND_API_KEY, required: true }, RESEND_REPLY_TO: { value: process.env.RESEND_REPLY_TO, required: false }, SENTRY_DSN: { value: process.env.SENTRY_DSN, required: "default-branch" } } },',
+		);
+	});
+
+	it("reads env from process.env for an @neon/config without declarations", () => {
+		const sendemail = {
+			kind: "function",
+			slug: "sendemail",
+			name: "Send Email",
+			source: "./functions/sendemail.ts",
+			env: [{ name: "RESEND_API_KEY", required: true }],
+			envForm: "process-env",
 		} as const;
 		const ts = editNeonConfig(STARTER, sendemail);
 		expect(ts.source).toContain(
@@ -148,6 +174,42 @@ describe("editNeonConfig on the starter policy", () => {
 		);
 	});
 
+	it("puts search after dataApi and before aiGateway", () => {
+		const withDataApi = editNeonConfig(STARTER, service("data-api")).source;
+		const withGateway = editNeonConfig(
+			withDataApi,
+			service("ai-gateway"),
+		).source;
+		const { source, changes } = editNeonConfig(
+			withGateway,
+			service("search"),
+		);
+
+		expect(changes).toEqual(["added search: true"]);
+		expect(source).toContain(`  auth: true,
+  dataApi: true,
+  search: true,
+  aiGateway: true,`);
+	});
+
+	it.each([
+		["search: false,", "search: true,", "set search: false → true"],
+		[
+			"search: { enabled: false },",
+			"search: { enabled: true },",
+			"set search.enabled: false → true",
+		],
+	])("flips %s on", (declared, expected, change) => {
+		const source = STARTER.replace(
+			"auth: false,",
+			`auth: false,\n  ${declared}`,
+		);
+		const result = editNeonConfig(source, service("search"));
+
+		expect(result.changes).toEqual([change]);
+		expect(result.source).toBe(source.replace(declared, expected));
+	});
+
 	it("data-api enables auth too, in that order", () => {
 		const { source, changes } = editNeonConfig(
 			STARTER,
@@ -168,6 +230,7 @@ describe("editNeonConfig on the starter policy", () => {
 			realtime(true),
 			service("auth"),
 			service("data-api"),
+			service("search"),
 			service("ai-gateway"),
 			fn("sendemail"),
 			bucket("assets"),
@@ -201,7 +264,7 @@ describe("editNeonConfig on a file that declares services already", () => {
 
 	it("reports an existing function or bucket as already declared", () => {
 		expect(editNeonConfig(FULL, fn("hello")).changes).toEqual([]);
-		expect(editNeonConfig(FULL, bucket("assets")).changes).toEqual([]);
+		expect(editNeonConfig(FULL, bucket("uploads")).changes).toEqual([]);
 	});
 });
 
@@ -511,5 +574,114 @@ export default defineConfig({
 				service("auth"),
 			),
 		).toThrow(/unterminated string/);
+	});
+});
+
+describe("mergeNeonConfigs", () => {
+	const app = `import { defineConfig } from "@neon/config/v1";
+
+const source = "functions/api.ts";
+
+export default defineConfig({
+  auth: true,
+  functions: {
+    api: { name: "API", source },
+  },
+});
+`;
+
+	it("adds what only init declares and keeps the template's code", () => {
+		const merged = mergeNeonConfigs(
+			app,
+			renderNeonConfig([
+				"postgres",
+				"functions",
+				"object-storage",
+				"ai-gateway",
+			]),
+		);
+		expect(merged).toContain('const source = "functions/api.ts";');
+		expect(merged).toContain(`  auth: true,
+  aiGateway: true,
+  functions: {
+    api: { name: "API", source },
+    hello: { name: "Hello World", source: "./hello.ts" },
+  },
+  buckets: {
+    // "private" is the default; use "public_read" for anonymous reads
+    uploads: { access: "private" },
+  },
+  branch: (branch) => {
+    if (branch.isDefault) {`);
+		expect(mergeNeonConfigs(merged, renderNeonConfig(["functions"]))).toBe(
+			merged,
+		);
+	});
+
+	it("keeps the template's branch policy over the starter one", () => {
+		const own = app.replace(
+			"  auth: true,",
+			'  auth: true,\n  branch: () => ({ ttl: "1d" }),',
+		);
+		expect(mergeNeonConfigs(own, renderNeonConfig([]))).toBe(own);
+	});
+
+	it("turns on what the template turns off, and never the reverse", () => {
+		const off = app.replace("auth: true", "auth: false");
+		expect(mergeNeonConfigs(off, renderNeonConfig(["auth"]))).toContain(
+			"  auth: true,",
+		);
+		expect(
+			mergeNeonConfigs(
+				app.replace("auth: true", "auth: { enabled: false }"),
+				renderNeonConfig(["data-api"]),
+			),
+		).toContain("  auth: { enabled: true },\n  dataApi: true,");
+		expect(mergeNeonConfigs(app, renderNeonConfig([]))).toContain(
+			"  auth: true,",
+		);
+	});
+
+	it("refuses a name both declare differently", () => {
+		const seeded = `import { defineConfig } from "@neon/config/v1";
+
+export default defineConfig({
+  buckets: {
+    files: { access: "public_read" },
+  },
+});
+`;
+		const template = seeded.replace("public_read", "private");
+		expect(() => mergeNeonConfigs(template, seeded)).toThrow(
+			"Both neon.ts files declare buckets.files, in different ways.",
+		);
+	});
+});
+
+describe("declaredBucket", () => {
+	const declare = (bucket: string) =>
+		`export default { buckets: { other: { access: "public_read" }, photos: ${bucket} } };`;
+
+	it.each([
+		["{}", "private"],
+		['{ access: "private" }', "private"],
+		["{ 'access': 'private', }", "private"],
+		['{ access: "public_read" }', "other"],
+		['open ? { access: "public_read" } : {}', "other"],
+		["{ access }", "other"],
+		["shared", "other"],
+	])("reads %s as %s", (bucket, expected) => {
+		expect(declaredBucket(declare(bucket), "photos")).toBe(expected);
+	});
+
+	it("reads buckets under preview", () => {
+		const source =
+			'export default { preview: { buckets: { photos: { access: "public_read" } } } };';
+		expect(declaredBucket(source, "photos")).toBe("other");
+	});
+
+	it("finds no bucket that is not declared", () => {
+		expect(declaredBucket(declare("{}"), "files")).toBeUndefined();
+		expect(declaredBucket("export default {};", "files")).toBeUndefined();
 	});
 });

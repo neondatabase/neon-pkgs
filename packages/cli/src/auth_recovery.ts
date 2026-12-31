@@ -72,12 +72,10 @@ export const recoverFrom401 = async (canRetry: boolean): Promise<boolean> => {
 		}
 	} catch (err) {
 		if (err instanceof AuthRefreshError) {
+			// The rejected token is remembered, so the retry's `ensureAuth` reads this session as
+			// expired and either signs in again or says how to.
+			if (err.terminal) return true;
 			log.error(err.message);
-			if (err.terminal) {
-				log.error(
-					`Run \`neon login --profile ${context.profile ?? "DEFAULT"}\` to sign in again.`,
-				);
-			}
 			return false;
 		}
 		log.debug(

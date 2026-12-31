@@ -38,6 +38,8 @@ export interface ToolClientOptions {
 	siteSearchUrl?: string;
 	/** Where `docs.get` reads `<docsBaseUrl>/<slug>.md`. */
 	docsBaseUrl?: string;
+	/** The OpenAPI spec `api.search` reads. Defaults to the released Neon spec on neon.com. */
+	apiSpecUrl?: string;
 	/** Where `feedback.send` posts. */
 	feedbackUrl?: string;
 	/** The `source` `feedback.send` reports. */
@@ -327,6 +329,13 @@ type OmittedArg<G extends NeonOperationId, Keys extends string> = Omit<
 	GeneratedArg<G>,
 	Keys
 >;
+type OmittedSchema<
+	G extends NeonOperationId,
+	Keys extends keyof GeneratedInput<G> & string,
+> =
+	GeneratedSchema<G> extends z.ZodObject<infer Shape, infer Config>
+		? z.ZodObject<Omit<Shape, Keys>, Config>
+		: z.ZodType<OmittedInput<G, Keys>, OmittedArg<G, Keys>>;
 
 export function fromGenerated<
 	const Id extends NeonToolId,
@@ -371,7 +380,7 @@ export function fromGenerated<
 		) => Promise<Output>;
 	},
 ): NeonTool<
-	z.ZodType<OmittedInput<G, Keys>, OmittedArg<G, Keys>>,
+	OmittedSchema<G, Keys>,
 	PublishedId<Id>,
 	JsonSafe<Awaited<Output>>,
 	OutputSchema

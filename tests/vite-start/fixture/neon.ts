@@ -1,0 +1,8 @@
+import { defineConfig } from "@neon/config/v1";
+
+export default defineConfig({
+	functions: {
+		web: { name: "Web", source: "dist/web.mjs" },
+		api: { name: "API", source: "functions/api.ts" },
+	},
+});

@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import {
 	existsSync,
 	mkdtempSync,
@@ -19,7 +21,7 @@ import {
 	keyringAccount,
 } from "@neon-internals/cli-core/credential_store";
 import * as profilesCore from "@neon-internals/cli-core/profiles";
-import type { OAuth2Server } from "oauth2-mock-server";
+import type { MutableResponse, OAuth2Server } from "oauth2-mock-server";
 import { join } from "path";
 import {
 	afterAll,
@@ -30,6 +32,7 @@ import {
 	expect,
 	vi,
 } from "vitest";
+import * as analytics from "../analytics.js";
 import { getApiClient, type NeonApiClient } from "../api.js";
 import * as authModule from "../auth";
 import { AuthRefreshError, NEONCTL_SCOPES, refreshToken } from "../auth";
@@ -50,7 +53,10 @@ const browser = vi.hoisted(() => ({
 	visit: (url: string): Promise<unknown> => fetch(url),
 }));
 vi.mock("open", () => ({
-	default: vi.fn((url: string) => browser.visit(url)),
+	default: vi.fn(async (url: string) => {
+		const opened = await browser.visit(url);
+		return opened instanceof EventEmitter ? opened : new EventEmitter();
+	}),
 }));
 vi.mock("../pkg.ts", () => ({ default: { version: "0.0.0" } }));
 
@@ -241,6 +247,197 @@ describe("auth", () => {
 			browser.visit = visit;
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+
+	test("keeps waiting with the Auth Url printed when no browser launcher is on PATH", async ({
+		runMockServer,
+	}) => {
+		const server = await runMockServer("main");
+		const dir = mkdtempSync(join(tmpdir(), "neon-no-browser-login-"));
+		const visit = browser.visit;
+		browser.visit = async () =>
+			spawn(join(dir, "missing-launcher"), [], { stdio: "ignore" });
+		const warning = vi.spyOn(log, "warning");
+		const reported = vi.spyOn(analytics, "sendError");
+		try {
+			const login = authFlow({
+				_: ["auth"],
+				apiHost: `http://localhost:${(server.address() as AddressInfo).port}`,
+				clientId: "test-client-id",
+				configDir: dir,
+				forceAuth: true,
+				oauthHost: `http://localhost:${oauthServer.address().port}`,
+				allowUnsafeTls: true,
+			}).then(
+				() => "signed in",
+				(err: unknown) => err,
+			);
+
+			await vi.waitFor(() => expect(warning).toHaveBeenCalled());
+			const [message] = warning.mock.calls[0];
+			expect(message).toMatch(/^Failed to open web browser: .*ENOENT/);
+			expect(reported).toHaveBeenCalledWith(
+				expect.objectContaining({ code: "ENOENT" }),
+				"AUTH_BROWSER_FAILED",
+			);
+			const authUrl = String(message)
+				.split("\n")
+				.find((line) =>
+					line.startsWith(
+						`http://localhost:${oauthServer.address().port}/`,
+					),
+				);
+			expect(authUrl).toEqual(expect.any(String));
+			await fetch(String(authUrl));
+
+			expect(await login).toBe("signed in");
+			const credentials = JSON.parse(
+				readFileSync(join(dir, "credentials.json"), "utf-8"),
+			);
+			expect(credentials.refresh_token).toEqual(expect.any(String));
+		} finally {
+			warning.mockRestore();
+			reported.mockRestore();
+			browser.visit = visit;
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	describe("the browser callback", () => {
+		const visit = browser.visit;
+		let dir = "";
+		let exchanges = 0;
+		let rejectExchange = false;
+		const onTokenResponse = (
+			response: MutableResponse,
+			req: { body?: { grant_type?: unknown } },
+		) => {
+			if (req.body?.grant_type !== "authorization_code") return;
+			exchanges += 1;
+			if (rejectExchange) {
+				response.statusCode = 400;
+				response.body = { error: "invalid_grant" };
+			}
+		};
+
+		beforeEach(() => {
+			dir = mkdtempSync(join(tmpdir(), "neon-login-callback-"));
+			exchanges = 0;
+			rejectExchange = false;
+			oauthServer.service.on("beforeResponse", onTokenResponse);
+		});
+		afterEach(() => {
+			oauthServer.service.off("beforeResponse", onTokenResponse);
+			browser.visit = visit;
+			rmSync(dir, { recursive: true, force: true });
+		});
+
+		/** Follows the authorize redirect like a browser, then lets `land` request the callback. */
+		const signIn = (
+			server: { address: () => unknown },
+			land: (callback: URL) => Promise<Response[]>,
+		) => {
+			let pages: Promise<Response[]> = Promise.resolve([]);
+			browser.visit = async (url) => {
+				const authorize = await fetch(url, { redirect: "manual" });
+				const location = authorize.headers.get("location");
+				if (!location)
+					throw new Error("The authorize step did not redirect");
+				pages = land(new URL(location));
+				return pages;
+			};
+			const login = authFlow({
+				_: ["auth"],
+				apiHost: `http://localhost:${(server.address() as AddressInfo).port}`,
+				clientId: "test-client-id",
+				configDir: dir,
+				forceAuth: true,
+				oauthHost: `http://localhost:${oauthServer.address().port}`,
+				allowUnsafeTls: true,
+			}).then(
+				() => "signed in",
+				(err: unknown) => err,
+			);
+			return { login, pages: () => pages };
+		};
+
+		test("a repeated callback shares the first code exchange", async ({
+			runMockServer,
+		}) => {
+			const server = await runMockServer("main");
+			const { login, pages } = signIn(server, (callback) =>
+				Promise.all([fetch(callback), fetch(callback)]),
+			);
+
+			expect(await login).toBe("signed in");
+			const responses = await pages();
+			expect(responses.map((page) => page.status)).toEqual([200, 200]);
+			expect(exchanges).toBe(1);
+			const credentials = JSON.parse(
+				readFileSync(join(dir, "credentials.json"), "utf-8"),
+			);
+			expect(credentials.refresh_token).toEqual(expect.any(String));
+		});
+
+		test("a code the token endpoint rejects fails the sign-in", async ({
+			runMockServer,
+		}) => {
+			const server = await runMockServer("main");
+			rejectExchange = true;
+			const { login, pages } = signIn(server, (callback) =>
+				Promise.all([fetch(callback)]),
+			);
+
+			const err = await login;
+			expect(err).toBeInstanceOf(Error);
+			expect(err).toHaveProperty(
+				"message",
+				"The Neon authorization server rejected the sign-in: invalid_grant. Run the command again to sign in.",
+			);
+			const [page] = await pages();
+			expect(page?.status).toBe(400);
+			expect(exchanges).toBe(1);
+			expect(existsSync(join(dir, "credentials.json"))).toBe(false);
+		});
+
+		test("a callback without a code or error does not use up the sign-in", async ({
+			runMockServer,
+		}) => {
+			const server = await runMockServer("main");
+			const { login, pages } = signIn(server, async (callback) => {
+				const bare = await fetch(new URL("/callback", callback));
+				const unrelated = await fetch(
+					new URL(`/callback-other${callback.search}`, callback),
+				);
+				return [bare, unrelated, await fetch(callback)];
+			});
+
+			expect(await login).toBe("signed in");
+			const responses = await pages();
+			expect(responses.map((page) => page.status)).toEqual([
+				400, 404, 200,
+			]);
+			expect(exchanges).toBe(1);
+		});
+
+		test("a denied consent fails the sign-in without a code exchange", async ({
+			runMockServer,
+		}) => {
+			const server = await runMockServer("main");
+			const { login, pages } = signIn(server, (callback) => {
+				callback.searchParams.delete("code");
+				callback.searchParams.set("error", "access_denied");
+				return Promise.all([fetch(callback)]);
+			});
+
+			expect(await login).toHaveProperty(
+				"message",
+				"The Neon authorization server rejected the sign-in: access_denied. Run the command again to sign in.",
+			);
+			const [page] = await pages();
+			expect(page?.status).toBe(400);
+			expect(exchanges).toBe(0);
+		});
 	});
 
 	const WINDOWS_KEYRING_LIMIT = 1280;

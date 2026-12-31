@@ -1,5 +1,182 @@
 # @neondatabase/env
 
+## 2.2.3
+
+### Patch Changes
+
+- Updated dependencies [d71ce81]
+  - @neon/config@1.20.2
+
+## 2.2.2
+
+### Patch Changes
+
+- @neon/config@1.20.1
+
+## 2.2.1
+
+### Patch Changes
+
+- Updated dependencies [85919da]
+  - @neon/config@1.20.0
+
+## 2.2.0
+
+### Minor Changes
+
+- ec379e0: `neon env pull`, `neon dev`, and `fetchEnv` return `NEON_REALTIME_URL` as `https://`, the same value Neon Functions get, instead of `wss://`. This release of `@neon/realtime` opens either form as `wss://`. With `@neon/realtime` 0.3.0 or earlier, an `https://` URL leaves the client in `connecting` in Chrome before 125, Firefox before 124, and Safari before 17.3: upgrade `@neon/realtime`, or change the scheme to `wss://`.
+
+## 2.1.32
+
+### Patch Changes
+
+- Updated dependencies [0a9b692]
+  - @neon/config@1.19.0
+
+## 2.1.31
+
+### Patch Changes
+
+- @neon/config@1.18.2
+
+## 2.1.30
+
+### Patch Changes
+
+- @neon/config@1.18.1
+
+## 2.1.29
+
+### Patch Changes
+
+- Updated dependencies [651ee04]
+  - @neon/config@1.18.0
+
+## 2.1.28
+
+### Patch Changes
+
+- Updated dependencies [a778316]
+- Updated dependencies [a778316]
+- Updated dependencies [a778316]
+  - @neon/config@1.17.0
+
+## 2.1.27
+
+### Patch Changes
+
+- Updated dependencies [70f7df6]
+  - @neon/config@1.16.0
+
+## 2.1.26
+
+### Patch Changes
+
+- Updated dependencies [c1ad15b]
+  - @neon/config@1.15.0
+
+## 2.1.25
+
+### Patch Changes
+
+- Updated dependencies [46d09a3]
+  - @neon/config@1.14.22
+
+## 2.1.24
+
+### Patch Changes
+
+- Updated dependencies [77b736a]
+  - @neon/config@1.14.21
+
+## 2.1.23
+
+### Patch Changes
+
+- Updated dependencies [7f673d2]
+  - @neon/config@1.14.20
+
+## 2.1.22
+
+### Patch Changes
+
+- @neon/config@1.14.19
+
+## 2.1.21
+
+### Patch Changes
+
+- @neon/config@1.14.18
+
+## 2.1.20
+
+### Patch Changes
+
+- @neon/config@1.14.17
+
+## 2.1.19
+
+### Patch Changes
+
+- Updated dependencies [43d9513]
+  - @neon/config@1.14.16
+
+## 2.1.18
+
+### Patch Changes
+
+- @neon/config@1.14.15
+
+## 2.1.17
+
+### Patch Changes
+
+- @neon/config@1.14.14
+
+## 2.1.16
+
+### Patch Changes
+
+- Updated dependencies [eb66279]
+  - @neon/config@1.14.13
+
+## 2.1.15
+
+### Patch Changes
+
+- @neon/config@1.14.12
+
+## 2.1.14
+
+### Patch Changes
+
+- @neon/config@1.14.11
+
+## 2.1.13
+
+### Patch Changes
+
+- @neon/config@1.14.10
+
+## 2.1.12
+
+### Patch Changes
+
+- @neon/config@1.14.9
+
+## 2.1.11
+
+### Patch Changes
+
+- Updated dependencies [438d8c2]
+  - @neon/config@1.14.8
+
+## 2.1.10
+
+### Patch Changes
+
+- @neon/config@1.14.7
+
 ## 2.1.9
 
 ### Patch Changes

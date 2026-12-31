@@ -1,3 +1,6 @@
+import { didYouMean, REDACTED_INVALID_VALUE } from "../errors.js";
+import { entrypointProblem } from "./entrypoint.js";
+
 const MAX_PATH_LENGTH = 255;
 export const MAX_FILE_BYTES = 256 * 1024;
 export const MAX_TOTAL_BYTES = 2 * 1024 * 1024;
@@ -19,6 +22,8 @@ export const isContainedRelativePath = (value: string): boolean =>
 export type FunctionTemplateEnvironment = {
 	name: string;
 	description: string;
+	/** Written as the declaration's `required`. Defaults to `true`. */
+	required?: boolean | "default-branch";
 };
 
 export type TemplateLayout = "router" | "separate";
@@ -42,6 +47,11 @@ export type FunctionTemplate = {
 	dependencies: string[];
 	environment: FunctionTemplateEnvironment[];
 	operations?: FunctionTemplateOperation[];
+	/**
+	 * A Python template: a uv project copied as it is, file by file from `functions/`, and
+	 * declared with `runtime: "python314"` and this `entrypoint`.
+	 */
+	python?: { entrypoint: string; files: string[] };
 };
 
 export const GITHUB_OWNER_PATTERN =
@@ -91,6 +101,29 @@ export const allowGithubTemplateSources = (schema: object): object => {
 	return clone;
 };
 
+/**
+ * The template.json fields a Python template uses, accepted before the published template
+ * schema lists them, the way {@link allowGithubTemplateSources} accepts `source`.
+ */
+const PYTHON_TEMPLATE_PROPERTIES = {
+	runtime: { enum: ["nodejs24", "python314"] },
+	entrypoint: { type: "string" },
+	files: { type: "array", items: { type: "string" }, minItems: 1 },
+} as const;
+
+export const allowPythonTemplates = (schema: object): object => {
+	const clone = structuredClone(schema) as {
+		properties?: Record<string, unknown>;
+	};
+	const properties = clone.properties;
+	if (properties) {
+		for (const [key, value] of Object.entries(PYTHON_TEMPLATE_PROPERTIES)) {
+			if (properties[key] === undefined) properties[key] = value;
+		}
+	}
+	return clone;
+};
+
 export type SchemaValidate<T> = {
 	check(data: unknown): data is T;
 	errorsText(): string;
@@ -107,10 +140,13 @@ export type RegistryIndexDocument = {
 
 export type TemplateDocument = Omit<
 	FunctionTemplate,
-	"dependencies" | "environment"
+	"dependencies" | "environment" | "python"
 > & {
 	dependencies?: string[];
 	environment?: FunctionTemplateEnvironment[];
+	runtime?: "nodejs24" | "python314";
+	entrypoint?: string;
+	files?: string[];
 };
 
 function assertValid<T>(
@@ -134,10 +170,9 @@ export const resolveOperationById = (
 ): FunctionTemplateOperation => {
 	const operation = operations.find((candidate) => candidate.id === id);
 	if (!operation) {
+		const ids = operations.map((candidate) => candidate.id);
 		throw new Error(
-			`Unknown operation "${id}". Available operations: ${operations
-				.map((candidate) => candidate.id)
-				.join(", ")}.`,
+			`Unknown operation ${REDACTED_INVALID_VALUE}.${didYouMean([id], ids)} Available operations: ${ids.join(", ")}.`,
 		);
 	}
 	return operation;
@@ -221,6 +256,46 @@ const invalidGithubField = (github: unknown): string | undefined => {
 	return undefined;
 };
 
+/** A python314 template: its project files, copied as they are, and its app. */
+const pythonTemplate = (data: TemplateDocument): FunctionTemplate => {
+	const invalid = (why: string) =>
+		new Error(`Invalid template.json for "${data.id}": ${why}`);
+	const problem =
+		data.entrypoint === undefined
+			? "is required"
+			: entrypointProblem(data.entrypoint);
+	if (problem !== undefined || data.entrypoint === undefined) {
+		throw invalid(`a python314 template's entrypoint ${problem}.`);
+	}
+	const files = data.files ?? [];
+	if (!files.includes("pyproject.toml")) {
+		throw invalid(
+			"a python314 template's files must include pyproject.toml.",
+		);
+	}
+	if (files.some((file) => !isContainedRelativePath(file))) {
+		throw invalid("files must be relative paths inside functions/.");
+	}
+	if (
+		(data.operations?.length ?? 0) > 0 ||
+		(data.dependencies?.length ?? 0) > 0
+	) {
+		throw invalid(
+			"a python314 template has no operations or npm dependencies; its dependencies go in its pyproject.toml.",
+		);
+	}
+	return {
+		id: data.id,
+		...(data.provider ? { provider: data.provider } : {}),
+		title: data.title,
+		description: data.description,
+		layout: data.layout,
+		dependencies: [],
+		environment: data.environment ?? [],
+		python: { entrypoint: data.entrypoint, files: [...new Set(files)] },
+	};
+};
+
 export const parseTemplateItem = (
 	text: string,
 	validate: SchemaValidate<TemplateDocument>,
@@ -230,6 +305,12 @@ export const parseTemplateItem = (
 	assertValid(validate, data, "Invalid template.json");
 	if (expectedId !== undefined && data.id !== expectedId) {
 		throw new Error("Invalid template.json: bad or mismatched id.");
+	}
+	if (data.runtime === "python314") return pythonTemplate(data);
+	if (data.entrypoint !== undefined || data.files !== undefined) {
+		throw new Error(
+			`Invalid template.json for "${data.id}": entrypoint and files are for python314 templates.`,
+		);
 	}
 	const operations = data.operations?.map((operation) => {
 		if (!isContainedRelativePath(operation.source)) {

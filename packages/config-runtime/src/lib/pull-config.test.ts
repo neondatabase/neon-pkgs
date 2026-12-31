@@ -530,6 +530,7 @@ describe("pullConfig", () => {
 		// No buckets → no `preview` on the resolvable config, so `fetchEnv` never mints a
 		// storage credential or probes the storage endpoint.
 		expect(pulled.config.preview).toBeUndefined();
+		expect(pulled.bucketsUnavailable).toBeUndefined();
 	});
 
 	test("reports issued credential metadata (secret-free) under preview", async () => {
@@ -582,6 +583,14 @@ describe("pullConfig", () => {
 				throw new PlatformError(
 					ErrorCode.FeatureUnavailable,
 					"Object storage is a Preview feature that is not available for this project or region.",
+					{
+						details: {
+							status: 404,
+							neonMessage:
+								"platform storage not available for this project",
+							requestId: "req-buckets-1",
+						},
+					},
 				);
 			}
 		}
@@ -614,6 +623,11 @@ describe("pullConfig", () => {
 		// throwing.
 		expect(pulled.config.auth).toBe(true);
 		expect(pulled.preview?.buckets ?? []).toEqual([]);
+		expect(pulled.bucketsUnavailable).toEqual({
+			status: 404,
+			neonMessage: "platform storage not available for this project",
+			requestId: "req-buckets-1",
+		});
 	});
 
 	describe("request scheduling", () => {
@@ -771,6 +785,56 @@ describe("pullConfig", () => {
 			});
 		});
 
+		test("reads requested Auth settings while buckets and Data API are pending", async () => {
+			const { api, release, flush } = gatedApi();
+			api.seedNeonAuth("proj-gate", "br-main", {
+				projectId: "auth",
+				jwksUrl: "https://example.org/jwks",
+				authProvider: "better_auth",
+			});
+			const pulled = pullConfig({
+				api,
+				projectId: "proj-gate",
+				branchId: "br-main",
+				authSettings: true,
+			});
+			await flush();
+			release("listBranchDatabases");
+			await flush();
+			release("getNeonAuth");
+			await flush();
+			const started = api.history.some(
+				(entry) => entry.method === "getNeonAuthSettings",
+			);
+			for (const name of READS) release(name);
+			await pulled;
+			expect(started).toBe(true);
+		});
+
+		test("reads Lakebase Search without waiting for the branch list", async () => {
+			const { api, release, flush } = gatedApi();
+			const pulled = pullConfig({
+				api,
+				projectId: "proj-gate",
+				branchId: "br-main",
+				search: true,
+			});
+			await flush();
+			for (const name of READS) {
+				if (name !== "listBranches") release(name);
+			}
+			await flush();
+			await flush();
+			expect(
+				api.history.some((h) => h.method === "listDatabaseExtensions"),
+			).toBe(true);
+
+			for (const name of READS) release(name);
+			await expect(pulled).resolves.toMatchObject({
+				branch: { id: "br-main" },
+			});
+		});
+
 		test("reports the first preview error in the order the reads fail", async () => {
 			const { api, release, failures, flush } = gatedApi();
 			failures.set("getNeonDataApi", new Error("data API failed"));
@@ -869,6 +933,126 @@ describe("pullConfig", () => {
 			await flush();
 			for (const name of READS) release(name);
 			await expect(pulled).rejects.toThrow("databases failed");
+		});
+	});
+
+	describe("search", () => {
+		function seeded(
+			databases?: { name: string; ownerName: string }[],
+			endpoint?: { type: "read_only" },
+			pgVersion = 17,
+		) {
+			const api = new FakeNeonApi();
+			api.seedProject({
+				project: {
+					id: "proj-search",
+					name: "search",
+					regionId: "aws-us-east-1",
+					pgVersion,
+					orgId: "org-search",
+				},
+				branches: [
+					{
+						branch: {
+							id: "br-main",
+							name: "main",
+							isDefault: true,
+						},
+						...(endpoint ? { endpoint } : {}),
+						...(databases
+							? { roles: [{ name: "app_owner" }], databases }
+							: {}),
+					},
+				],
+			});
+			return api;
+		}
+		const pull = (api: FakeNeonApi, search?: boolean) =>
+			pullConfig({
+				api,
+				projectId: "proj-search",
+				branchId: "br-main",
+				...(search === undefined ? {} : { search }),
+			});
+		const extensionReads = (api: FakeNeonApi) =>
+			api.history.filter((h) => h.method === "listDatabaseExtensions");
+
+		test("is not read by default, so no SQL runs", async () => {
+			const api = seeded();
+			api.seedExtensions("proj-search", "br-main", "neondb", {
+				lakebase_text: "0.1.3",
+				lakebase_vector: "1.1.2",
+				vector: "0.8.7",
+			});
+			const pulled = await pull(api);
+			expect(pulled.config.search).toBeUndefined();
+			expect(extensionReads(api)).toEqual([]);
+		});
+
+		test("reports search: true when both extensions are installed", async () => {
+			const api = seeded();
+			api.seedExtensions("proj-search", "br-main", "neondb", {
+				lakebase_text: "0.1.3",
+				lakebase_vector: "1.1.2",
+				vector: "0.8.7",
+			});
+			const pulled = await pull(api, true);
+			expect(pulled.config.search).toBe(true);
+			expect(
+				resolveConfig(pulled.config, { name: "main", exists: true })
+					.searchPolicy,
+			).toBe("enabled");
+		});
+
+		test("omits search when only one extension is installed", async () => {
+			const api = seeded();
+			api.seedExtensions("proj-search", "br-main", "neondb", {
+				lakebase_text: "0.1.3",
+			});
+			expect((await pull(api, true)).config.search).toBeUndefined();
+		});
+
+		test("reads the branch's only database when it is not neondb", async () => {
+			const api = seeded([{ name: "app", ownerName: "app_owner" }]);
+			api.seedExtensions("proj-search", "br-main", "app", {
+				lakebase_text: "0.1.3",
+				lakebase_vector: "1.1.2",
+				vector: "0.8.7",
+			});
+			expect((await pull(api, true)).config.search).toBe(true);
+		});
+
+		test("reads nothing when search could not pick a database", async () => {
+			const api = seeded([
+				{ name: "app", ownerName: "app_owner" },
+				{ name: "jobs", ownerName: "app_owner" },
+			]);
+			expect((await pull(api, true)).config.search).toBeUndefined();
+			expect(extensionReads(api)).toEqual([]);
+		});
+
+		test("reads nothing on a branch without a read-write compute", async () => {
+			const api = seeded(undefined, { type: "read_only" });
+			const pulled = await pull(api, true);
+			expect(pulled.config.search).toBeUndefined();
+			expect(pulled.branch.name).toBe("main");
+			expect(extensionReads(api)).toEqual([]);
+		});
+
+		test("reads nothing on Postgres 15, which has no Lakebase Search", async () => {
+			const api = seeded(undefined, undefined, 15);
+			expect((await pull(api, true)).config.search).toBeUndefined();
+			expect(extensionReads(api)).toEqual([]);
+		});
+
+		test("refuses an adapter without listDatabaseExtensions", async () => {
+			const api = seeded();
+			Reflect.defineProperty(api, "listDatabaseExtensions", {
+				value: undefined,
+			});
+			await expect(pull(api, true)).rejects.toMatchObject({
+				code: ErrorCode.FeatureUnavailable,
+			});
 		});
 	});
 });

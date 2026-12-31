@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import * as z from "zod";
+import { zBranchCreateRequest } from "./generated/zod.gen.js";
 import {
 	createNeonTool,
 	createNeonTools,
@@ -68,6 +69,63 @@ const createBranchTools = (options: NeonToolsClientOptions = {}) => {
 };
 
 describe("branches.create", () => {
+	test("accounts for every branch field in the generated request", () => {
+		const { inputSchema } = createNeonTool("branches.create", {});
+		const fields = zBranchCreateRequest.shape.branch.unwrap().shape;
+		const omitted = Object.keys(fields).filter(
+			(key) => !(key in inputSchema.shape),
+		);
+		expect(omitted.sort()).toEqual([
+			"archived",
+			"expires_at",
+			"init_source",
+			"protected",
+			"realtime",
+		]);
+	});
+
+	test("accepts a Postgres LSN or RFC 3339 timestamp and rejects malformed points", () => {
+		const { inputSchema } = createNeonTool("branches.create", {});
+		expect(
+			z.toJSONSchema(inputSchema).properties?.parent_timestamp,
+		).toEqual({
+			type: "string",
+			format: "date-time",
+			description: expect.any(String),
+		});
+		const project_id = "project-id";
+		for (const point of [
+			{ parent_lsn: "0/19FEBF0" },
+			{ parent_timestamp: "2026-01-02T03:04:05.123Z" },
+			{ parent_timestamp: "2026-01-02T03:04:05-08:00" },
+		]) {
+			expect(inputSchema.parse({ project_id, ...point })).toEqual({
+				project_id,
+				...point,
+			});
+		}
+		for (const point of [
+			{ parent_lsn: "0/G" },
+			{ parent_timestamp: "yesterday" },
+		]) {
+			expect(
+				inputSchema.safeParse({ project_id, ...point }).success,
+			).toBe(false);
+		}
+	});
+
+	test("rejects both recovery points after project injection", async () => {
+		const tool = createNeonTool("branches.create", {
+			inject: { projectId: "project-id", omitFromSchema: true },
+		});
+		await expect(
+			tool.execute({
+				parent_lsn: "0/19FEBF0",
+				parent_timestamp: "2026-01-02T03:04:05Z",
+			}),
+		).rejects.toThrow("Pass parent_lsn or parent_timestamp, not both.");
+	});
+
 	test("posts a read-write endpoint and returns the branch without a connection string", async () => {
 		const { requests, tools } = createBranchOnlyTools();
 
@@ -112,6 +170,47 @@ describe("branches.create", () => {
 		expect(await requests[0].json()).toEqual({
 			branch: { name: "bare" },
 		});
+	});
+
+	test.each([
+		{ schema_only: true, sent: { init_source: "schema-only" } },
+		{ schema_only: false, sent: {} },
+	])("sends schema_only: $schema_only as $sent", async ({
+		schema_only,
+		sent,
+	}) => {
+		const { requests, tools } = createBranchOnlyTools();
+
+		await tools["branches.create"].execute({
+			project_id: "project-id",
+			name: "compliance-dev",
+			parent_lsn: "0/19FEBF0",
+			schema_only,
+		});
+
+		expect(await requests[0].json()).toEqual({
+			branch: {
+				name: "compliance-dev",
+				parent_lsn: "0/19FEBF0",
+				...sent,
+			},
+			endpoints: [{ type: "read_write" }],
+		});
+	});
+
+	test("rejects schema_only together with no_compute before any request", async () => {
+		const { requests, tools } = createBranchOnlyTools();
+
+		await expect(
+			tools["branches.create"].execute({
+				project_id: "project-id",
+				schema_only: true,
+				no_compute: true,
+			}),
+		).rejects.toThrow(
+			"schema_only needs a read-write compute; omit no_compute.",
+		);
+		expect(requests).toHaveLength(0);
 	});
 
 	test("rejects no_compute together with compute", () => {

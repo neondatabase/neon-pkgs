@@ -15,6 +15,18 @@ Created At     2026-06-03T00:00:00Z
 "
 `;
 
+exports[`functions > deploy --config-var encodes config as JSON 1`] = `
+"id: 1
+status: building
+memory_mib: 256
+runtime: nodejs24
+created_at: 2026-06-03T00:00:00Z
+invocation_url: https://configfunc.functions.neon.tech
+"
+`;
+
+exports[`functions > deploy --entrypoint and --build are only for python314 1`] = `""`;
+
 exports[`functions > deploy --env encodes environment as JSON 1`] = `
 "id: 1
 status: building
@@ -70,6 +82,14 @@ created_at: 2026-06-03T00:00:00Z
 invocation_url: https://nowaitfunc.functions.neon.tech
 "
 `;
+
+exports[`functions > deploy --runtime python314 checks --entrypoint is module:attr before packaging 1`] = `""`;
+
+exports[`functions > deploy --runtime python314 refuses --no-bundle 1`] = `""`;
+
+exports[`functions > deploy --runtime python314 refuses a function deployed as Node, before packaging 1`] = `""`;
+
+exports[`functions > deploy --runtime python314 without --entrypoint goes on with main:app 1`] = `""`;
 
 exports[`functions > deploy --src pointing at a file uses it as the entry 1`] = `
 "id: 1
@@ -177,7 +197,11 @@ invocation_url: https://tsoverjs.functions.neon.tech
 
 exports[`functions > deploy rejects a hyphenated slug 1`] = `""`;
 
+exports[`functions > deploy rejects a key given to both --env and --config-var 1`] = `""`;
+
 exports[`functions > deploy rejects an invalid slug 1`] = `""`;
+
+exports[`functions > deploy rejects malformed --config-var 1`] = `""`;
 
 exports[`functions > deploy rejects malformed --env 1`] = `""`;
 
@@ -321,6 +345,10 @@ current_deployment:
   environment:
     - DATABASE_URL
     - LOG_LEVEL
+  secrets:
+    - DATABASE_URL
+  config:
+    LOG_LEVEL: info
 active_deployment:
   id: 1
   status: completed
@@ -330,6 +358,10 @@ active_deployment:
   environment:
     - DATABASE_URL
     - LOG_LEVEL
+  secrets:
+    - DATABASE_URL
+  config:
+    LOG_LEVEL: info
 "
 `;
 
@@ -369,6 +401,10 @@ current_deployment:
   environment:
     - DATABASE_URL
     - LOG_LEVEL
+  secrets:
+    - DATABASE_URL
+  config:
+    LOG_LEVEL: info
 active_deployment:
   id: 1
   status: completed
@@ -378,6 +414,10 @@ active_deployment:
   environment:
     - DATABASE_URL
     - LOG_LEVEL
+  secrets:
+    - DATABASE_URL
+  config:
+    LOG_LEVEL: info
 "
 `;
 
@@ -403,7 +443,7 @@ active_deployment:
 "
 `;
 
-exports[`functions > get --list-env-variables lists env variable names 1`] = `
+exports[`functions > get --list-env-variables lists each variable with its type and config value 1`] = `
 "Function
 Slug        envnames
 Name        Envnames
@@ -418,9 +458,9 @@ Memory         256 MiB
 Created At     2026-06-03T00:00:00Z
 
 Environment
-Name
-DATABASE_URL
-LOG_LEVEL
+Name          Type    Value
+DATABASE_URL  secret
+LOG_LEVEL     config  info
 "
 `;
 

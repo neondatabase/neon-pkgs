@@ -145,6 +145,15 @@ describe("help is the answer on stdout", () => {
 		expect(stdout).toContain("neon projects");
 	});
 
+	it.each([
+		["projects", "create"],
+		["vpc", "endpoint"],
+	])("says where the regions are listed in %s %s", async (...command) => {
+		const { stdout } = await runCli([...command, "--help"]);
+		expect(stdout).toContain("--region-id");
+		expect(stdout).toContain("https://neon.com/docs/introduction/regions");
+	});
+
 	it("does not split passthrough mid-word when piped", async () => {
 		const { stdout } = await runCli(["--help"]);
 		expect(stdout).toMatch(/passthrough/);
@@ -276,6 +285,9 @@ const assertAuthHelpTeachesCredentials = (
 	expect(flat).toContain("profile create ci --mint");
 	expect(flat).toContain("Non-interactive (CI, scripts, agents):");
 	expect(flat).toContain("projects list --profile agent");
+	expect(flat).toContain(
+		"Create an API key in any browser at: https://console.neon.tech/app/settings/api-keys",
+	);
 	expect(flat).toContain("--org-id");
 	expect(flat).toContain("--project-id");
 	expect(flat).toContain("NEON_PROFILE");

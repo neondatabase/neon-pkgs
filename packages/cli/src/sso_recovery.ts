@@ -1,7 +1,7 @@
 import open from "open";
 import prompts from "prompts";
 import { codeFromBody, type NeonApiError } from "./api.js";
-import { isCi } from "./env.js";
+import { isInteractiveTerminal } from "./env.js";
 import { log } from "./log.js";
 
 /**
@@ -33,12 +33,7 @@ function promptsSkipped(): boolean {
 
 /** Whether this process can drive an interactive open-browser-then-confirm-and-retry flow. */
 function canInteract(): boolean {
-	return (
-		!isCi() &&
-		!promptsSkipped() &&
-		Boolean(process.stdout.isTTY) &&
-		Boolean(process.stdin.isTTY)
-	);
+	return !promptsSkipped() && isInteractiveTerminal();
 }
 
 /**

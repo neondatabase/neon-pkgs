@@ -30,6 +30,19 @@ describe("projects", () => {
 		await testCliCommand(["projects", "list", "--recoverable-only"]);
 	});
 
+	test("list fails clearly when the API host serves an HTML page", async ({
+		testCliCommand,
+	}) => {
+		const { stderr } = await testCliCommand(["projects", "list"], {
+			mockDir: "html-page",
+			code: 1,
+			snapshot: false,
+		});
+		expect(stderr).toMatch(
+			/^ERROR: http:\/\/localhost:\d+ answered GET \/projects with an HTML page \(HTTP 200\) instead of a Neon API response\./,
+		);
+	});
+
 	test("create", async ({ testCliCommand }) => {
 		await testCliCommand(["projects", "create", "--name", "test_project"]);
 	});
@@ -246,7 +259,7 @@ describe("projects", () => {
 			["projects", "update", "test", "--enable-logical-replication"],
 			{
 				code: 1,
-				stderr: "ERROR: Enabling logical replication requires confirmation. Re-run interactively or pass --yes.",
+				stderr: "ERROR: No interactive terminal. Enabling logical replication requires confirmation; re-run interactively or pass --yes.",
 			},
 		);
 	});
@@ -344,6 +357,22 @@ describe("projects", () => {
 		expect(stdout).toContain(
 			"\u001b[32m[current]\u001b[39m Shared Project",
 		);
+	});
+
+	test("list with a project-scoped key shows the project it is limited to", async ({
+		testCliCommand,
+	}) => {
+		const { stdout } = await testCliCommand(["projects", "list"], {
+			mockDir: "project-key",
+			output: "json",
+			snapshot: false,
+			stderr: "This API key is limited to project test-project-123456: it cannot create projects, mint API keys, or read any other project.",
+		});
+		const listed = JSON.parse(stdout);
+		expect(listed.projects.map((p: { id: string }) => p.id)).toEqual([
+			"test-project-123456",
+		]);
+		expect(listed.shared_with_you).toEqual([]);
 	});
 
 	test("list keeps JSON free of the marker", async ({ testCliCommand }) => {

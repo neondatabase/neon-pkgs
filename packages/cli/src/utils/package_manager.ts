@@ -62,17 +62,25 @@ const LOCKFILES: ReadonlyArray<readonly [file: string, pm: PackageManager]> = [
 	["npm-shrinkwrap.json", "npm"],
 ];
 
+export const LOCKFILE_NAMES = LOCKFILES.map(([file]) => file);
+
+/** The `packageManager` of the package.json in `dir`. */
+export const pinnedPackageManager = (
+	dir: string,
+): PackageManager | undefined => {
+	const pinned = readManifest(dir)?.packageManager;
+	if (typeof pinned !== "string") return undefined;
+	const name = pinned.split("@")[0];
+	return PACKAGE_MANAGERS.find((candidate) => candidate === name);
+};
+
 /**
  * The package manager `dir` is already bound to: its `packageManager` pin, or pnpm for a
  * pnpm workspace or a `node_modules` in pnpm's layout, which npm must never run against.
  */
 const boundPackageManager = (dir: string): PackageManager | undefined => {
-	const pinned = readManifest(dir)?.packageManager;
-	if (typeof pinned === "string") {
-		const name = pinned.split("@")[0];
-		const pm = PACKAGE_MANAGERS.find((candidate) => candidate === name);
-		if (pm !== undefined) return pm;
-	}
+	const pinned = pinnedPackageManager(dir);
+	if (pinned !== undefined) return pinned;
 	return existsSync(join(dir, "pnpm-workspace.yaml")) ||
 		existsSync(join(dir, "node_modules", ".pnpm"))
 		? "pnpm"
@@ -275,8 +283,17 @@ export const recommendedCliUpgradeCommand = (
 /**
  * Where an added package lands in `package.json`. `dir` is the directory it is
  * added to; pass it whenever that can be a monorepo root.
+ *
+ * `acceptPeerConflicts` adds npm's `--force`, which lets npm add packages to a tree
+ * that already has a peer dependency conflict (`ERESOLVE`). The other managers read
+ * `--force` as "refetch and reinstall everything", so they get nothing.
  */
-export type AddOptions = { dev?: boolean; exact?: boolean; dir?: string };
+export type AddOptions = {
+	dev?: boolean;
+	exact?: boolean;
+	dir?: string;
+	acceptPeerConflicts?: boolean;
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null;
@@ -351,6 +368,9 @@ export const installArgs = (
 				...(options?.dir === undefined
 					? []
 					: workspaceRootFlag(pm, options.dir)),
+				...(options?.acceptPeerConflicts && pm === "npm"
+					? ["--force"]
+					: []),
 				// All four accept -D for devDependencies, bun included.
 				...(options?.dev ? ["-D"] : []),
 				...(options?.exact ? ["-E"] : []),
@@ -444,6 +464,29 @@ export const missingNpxMessage = (command: string, tool: string): string => {
 };
 
 /**
+ * What to do after an install with `pm` failed because `pm` is not on PATH, or undefined
+ * when it is on PATH. Checked with `which` rather than read off the spawn error: on Windows
+ * the spawn goes through cmd.exe, which exits non-zero instead of raising ENOENT.
+ *
+ * Yarn gets no install command: `npm install -g yarn` is Yarn Classic, which a Berry
+ * project's lockfile does not work with.
+ */
+export const missingPackageManagerHint = (
+	pm: PackageManager,
+): string | undefined => {
+	if (installedPackageManagers().includes(pm)) return undefined;
+	const install =
+		pm === "yarn" ? undefined : globalInstallWithoutYarn("npm", pm);
+	const fix =
+		pm === "npm"
+			? "Otherwise install Node.js from nodejs.org, which comes with npm."
+			: install
+				? `Otherwise install it with \`${install.command} ${install.args.join(" ")}\`.`
+				: `Otherwise install ${pm}.`;
+	return `${pm} is not on PATH. If ${pm} is installed, add its directory to PATH in the shell that runs this command: installers often add it only in ~/.zshrc or ~/.bashrc, which non-interactive shells skip. ${fix}`;
+};
+
+/**
  * A shell-ready line that runs `binary` out of the project's own
  * `node_modules/.bin`.
  *
@@ -513,6 +556,32 @@ export const formatInstallCommand = (
 	packages?: string[],
 	options?: AddOptions,
 ): string => `${pm} ${installArgs(pm, packages, options).join(" ")}`;
+
+/** The command for a script of the project in `dir`, such as `npm run setup`, when it has that script. */
+export const formatScriptCommand = (
+	pm: PackageManager,
+	dir: string,
+	script: string,
+): string | undefined => {
+	const scripts = readManifest(dir)?.scripts;
+	return isRecord(scripts) && typeof scripts[script] === "string"
+		? `${pm} run ${script}`
+		: undefined;
+};
+
+export const dependsOn = (dir: string, name: string): boolean => {
+	const manifest = readManifest(dir);
+	return [manifest?.dependencies, manifest?.devDependencies].some(
+		(section) => isRecord(section) && section[name] !== undefined,
+	);
+};
+
+/** The `name@version` pins whose package `dir` does not declare in any version. */
+export const undeclaredPackages = (
+	dir: string,
+	pins: readonly string[],
+): string[] =>
+	pins.filter((pin) => !dependsOn(dir, pin.slice(0, pin.lastIndexOf("@"))));
 
 export const commandEnv = (
 	overlay: NodeJS.ProcessEnv | undefined,
@@ -651,6 +720,11 @@ export const runCommandWithDetail = (
 	args: string[],
 	cwd: string,
 	env?: NodeJS.ProcessEnv,
+	/**
+	 * `shell: false` for a native executable whose path may hold spaces, such as uv.
+	 * `toStderr` keeps the child's output out of a stdout that holds JSON.
+	 */
+	options: { shell?: boolean; toStderr?: boolean } = {},
 ): Promise<CommandResult> =>
 	new Promise((resolvePromise) => {
 		const pipeUnlessTerminal = (stream: NodeJS.WriteStream) =>
@@ -660,10 +734,12 @@ export const runCommandWithDetail = (
 			cwd,
 			stdio: [
 				"inherit",
-				pipeUnlessTerminal(process.stdout),
+				options.toStderr
+					? process.stderr
+					: pipeUnlessTerminal(process.stdout),
 				pipeUnlessTerminal(process.stderr),
 			],
-			shell: process.platform === "win32",
+			shell: options.shell ?? process.platform === "win32",
 			env: commandEnv(env),
 		});
 		let output = "";

@@ -17,6 +17,7 @@ import {
 	installNeonMcpServer,
 	isNeonMcpUrl,
 	mcpInstallOrder,
+	NEON_MCP_CATEGORIES,
 	NEON_MCP_URL,
 	neonMcpUrl,
 	parseMcpCategories,
@@ -277,8 +278,41 @@ describe("neonMcpUrl", () => {
 describe("parseMcpCategories", () => {
 	test("rejects unknown names", () => {
 		expect(() => parseMcpCategories(["querying", "nope"])).toThrow(
-			/Unknown MCP category: "nope"/,
+			/Unknown MCP category: <redacted invalid value>/,
 		);
+	});
+
+	test("accepts endpoints, snapshots, functions, storage and realtime", () => {
+		expect(
+			parseMcpCategories([
+				"endpoints",
+				"snapshots",
+				"functions",
+				"storage",
+				"realtime",
+			]),
+		).toEqual([
+			"endpoints",
+			"snapshots",
+			"functions",
+			"storage",
+			"realtime",
+		]);
+	});
+
+	test("the README lists exactly the supported categories", () => {
+		const readme = readFileSync(
+			new URL("../../README.md", import.meta.url),
+			"utf8",
+		);
+		const sentence = readme.match(
+			/`--category` adds `\?category=` \(repeatable or comma-separated: ([^)]*)\)/,
+		);
+		expect(sentence, "README --category sentence").not.toBeNull();
+		const listed = [...(sentence?.[1] ?? "").matchAll(/`([a-z_]+)`/g)].map(
+			(match) => match[1],
+		);
+		expect(listed).toEqual([...NEON_MCP_CATEGORIES]);
 	});
 });
 

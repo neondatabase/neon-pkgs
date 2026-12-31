@@ -87,6 +87,10 @@
 					}
 				}
 			}
+		},
+		{
+			"includes": ["packages/durable-streams/**"],
+			"linter": { "rules": { "style": { "noNonNullAssertion": "off" } } }
 		}
 	]
 }

@@ -1,7 +1,15 @@
 import { describe, expect, test } from "vitest";
-import { defineConfig, resolveConfig } from "./define-config.js";
+import {
+	defineConfig,
+	resolveConfig,
+	resolveEnvFiles,
+} from "./define-config.js";
 import { ConfigValidationError } from "./errors.js";
-import type { BranchTuning, BranchTuningFn } from "./types.js";
+import type {
+	BranchTuning,
+	BranchTuningFn,
+	ServiceToggleInput,
+} from "./types.js";
 
 describe("defineConfig", () => {
 	test("accepts a static policy object and freezes it", () => {
@@ -64,6 +72,280 @@ describe("defineConfig", () => {
 	test("rejects a `branch` that is not a function", () => {
 		expect(() => defineConfig({ branch: {} as never })).toThrow(
 			ConfigValidationError,
+		);
+	});
+});
+
+describe("defineConfig envFiles", () => {
+	const issuesFor = (envFiles: unknown): string[] => {
+		try {
+			defineConfig({ envFiles: envFiles as never });
+		} catch (error) {
+			if (error instanceof ConfigValidationError)
+				return [...error.issues];
+			throw error;
+		}
+		return [];
+	};
+
+	test("keeps paths inside the neon.ts directory", () => {
+		const envFiles = [
+			"apps/api/.env.local",
+			"./apps/web/.env.local",
+			"packages/database/../database-tools/.env",
+			".env",
+		];
+		expect(defineConfig({ envFiles }).envFiles).toEqual(envFiles);
+	});
+
+	test.each([
+		[
+			["/srv/app/.env"],
+			'envFiles[0]: "/srv/app/.env" must be relative to neon.ts',
+		],
+		[
+			["C:/app/.env"],
+			'envFiles[0]: "C:/app/.env" must be relative to neon.ts',
+		],
+		[
+			["apps\\api\\.env"],
+			'envFiles[0]: "apps\\\\api\\\\.env" must use forward slashes',
+		],
+		[
+			["../shared/.env"],
+			'envFiles[0]: "../shared/.env" leaves the directory that holds neon.ts; list paths inside it',
+		],
+		[
+			["apps/../../.env"],
+			'envFiles[0]: "apps/../../.env" leaves the directory that holds neon.ts; list paths inside it',
+		],
+		[["apps/"], 'envFiles[0]: "apps/" must name a file, not a directory'],
+		[
+			["apps/.."],
+			'envFiles[0]: "apps/.." must name a file, not a directory',
+		],
+		[[" "], "envFiles[0]: must be a file path"],
+		[
+			["apps/web/.env", "./apps/web//.env"],
+			'envFiles[1]: "./apps/web//.env" names the same file as envFiles[0]',
+		],
+		[
+			[],
+			"envFiles: must list at least one file; remove envFiles to use the default",
+		],
+	])("rejects %j", (envFiles, issue) => {
+		expect(issuesFor(envFiles)).toEqual([issue]);
+	});
+
+	test("rejects a value that is neither a list of paths nor a function", () => {
+		expect(issuesFor(".env.local")).toEqual([
+			"envFiles: must be an array of file paths, or a function of the branch that returns one",
+		]);
+		expect(issuesFor([42])).toEqual([
+			"envFiles[0]: Invalid input: expected string, received number",
+		]);
+	});
+});
+
+describe("resolveEnvFiles", () => {
+	const main = {
+		name: "main",
+		id: "br-main",
+		exists: true,
+		isDefault: true,
+		isProtected: true,
+	};
+	const preview = { name: "preview/pr-7", id: "br-pr-7", exists: true };
+
+	test("returns a static list for every branch, and undefined without envFiles", () => {
+		const envFiles = ["apps/web/.env.local", "apps/api/.env"];
+		expect(resolveEnvFiles(defineConfig({ envFiles }), preview)).toEqual(
+			envFiles,
+		);
+		expect(resolveEnvFiles(defineConfig({}), main)).toBeUndefined();
+	});
+
+	test("calls the function form with a frozen copy of the branch being pulled", () => {
+		const seen: unknown[] = [];
+		const config = defineConfig({
+			envFiles: (branch) => {
+				seen.push(branch);
+				return branch.isProtected
+					? ["apps/web/.env.local"]
+					: ["apps/web/.env.local", "packages/database/.env"];
+			},
+		});
+		expect(resolveEnvFiles(config, main)).toEqual(["apps/web/.env.local"]);
+		expect(resolveEnvFiles(config, preview)).toEqual([
+			"apps/web/.env.local",
+			"packages/database/.env",
+		]);
+		expect(seen).toEqual([main, preview]);
+		expect(seen.every(Object.isFrozen)).toBe(true);
+		expect(seen[0]).not.toBe(main);
+	});
+
+	test("validates the returned list like a static one, naming the branch", () => {
+		const config = defineConfig({
+			envFiles: (branch) => (branch.isDefault ? ["../.env"] : []),
+		});
+		expect(() => resolveEnvFiles(config, main)).toThrow(
+			'envFiles[0] for branch "main": "../.env" leaves the directory that holds neon.ts; list paths inside it',
+		);
+		expect(() => resolveEnvFiles(config, preview)).toThrow(
+			'envFiles for branch "preview/pr-7": must return at least one file',
+		);
+	});
+
+	test("rejects a returned value that is not a list, naming the branch", () => {
+		const config = defineConfig({
+			envFiles: () => "apps/web/.env.local" as never,
+		});
+		expect(() => resolveEnvFiles(config, main)).toThrow(
+			'envFiles for branch "main": must be an array of file paths',
+		);
+	});
+
+	test("reports a function that throws with the branch name", () => {
+		const config = defineConfig({
+			envFiles: () => {
+				throw new Error("no file for this branch");
+			},
+		});
+		expect(() => resolveEnvFiles(config, main)).toThrow(
+			/envFiles threw while evaluating branch "main"\.\n {2}- no file for this branch/,
+		);
+	});
+});
+
+describe("preview.realtime.allowedOrigins as a function", () => {
+	const main = {
+		name: "main",
+		id: "br-main",
+		exists: true,
+		isDefault: true,
+		isProtected: true,
+	};
+	const preview = {
+		name: "preview/pr-7",
+		id: "br-pr-7",
+		exists: true,
+		parentId: "br-main",
+		isDefault: false,
+		isProtected: false,
+	};
+	const returning = (value: unknown) =>
+		defineConfig({
+			preview: { realtime: { allowedOrigins: () => value as never } },
+		});
+
+	test("resolves to a plain array from a frozen copy of the branch", () => {
+		const seen: unknown[] = [];
+		const production = ["https://app.example.com"];
+		const config = defineConfig({
+			preview: {
+				realtime: {
+					allowedOrigins: (branch) => {
+						seen.push(branch);
+						return branch.isDefault ? production : ["*"];
+					},
+				},
+			},
+		});
+		expect(seen).toEqual([]);
+
+		const resolved = resolveConfig(config, main);
+		expect(resolved.realtimePolicy).toBe("enabled");
+		expect(resolved.realtime).toEqual({
+			allowedOrigins: ["https://app.example.com"],
+		});
+		expect(resolved.realtime?.allowedOrigins).not.toBe(production);
+		expect(resolveConfig(config, preview).realtime).toEqual({
+			allowedOrigins: ["*"],
+		});
+		expect(seen).toEqual([main, preview]);
+		expect(seen.every(Object.isFrozen)).toBe(true);
+		expect(seen[0]).not.toBe(main);
+	});
+
+	test("accepts an empty list, like the static form", () => {
+		expect(resolveConfig(returning([]), main).realtime).toEqual({
+			allowedOrigins: [],
+		});
+	});
+
+	test.each([
+		[
+			["https://app.example.com/path"],
+			'preview.realtime.allowedOrigins[0] for branch "main": expected "*" or an http(s) origin with no path, query, or fragment',
+		],
+		[
+			["*", "https://app.example.com"],
+			'preview.realtime.allowedOrigins for branch "main": "*" cannot be combined with other allowed origins',
+		],
+		[
+			Array(17).fill("https://app.example.com"),
+			'preview.realtime.allowedOrigins for branch "main": Too big: expected array to have <=16 items',
+		],
+		[
+			["https://app.example.com", undefined],
+			'preview.realtime.allowedOrigins[1] for branch "main": Invalid input: expected string, received undefined',
+		],
+		[
+			undefined,
+			'preview.realtime.allowedOrigins for branch "main": the function must return an array of origins, such as ["https://app.example.com"], got undefined',
+		],
+		[
+			"https://app.example.com",
+			'preview.realtime.allowedOrigins for branch "main": the function must return an array of origins, such as ["https://app.example.com"], got a string',
+		],
+		[
+			null,
+			'preview.realtime.allowedOrigins for branch "main": the function must return an array of origins, such as ["https://app.example.com"], got null',
+		],
+	])("rejects a returned %j, naming the branch", (value, issue) => {
+		try {
+			resolveConfig(returning(value), main);
+		} catch (err) {
+			expect(err).toBeInstanceOf(ConfigValidationError);
+			expect((err as ConfigValidationError).issues).toEqual([issue]);
+			return;
+		}
+		throw new Error("expected the returned value to be rejected");
+	});
+
+	test("rejects an async function, also one that rejects", async () => {
+		const unhandled: unknown[] = [];
+		const listener = (reason: unknown) => unhandled.push(reason);
+		process.on("unhandledRejection", listener);
+		try {
+			for (const value of [
+				Promise.resolve(["*"]),
+				Promise.reject(new Error("lookup failed")),
+			]) {
+				expect(() => resolveConfig(returning(value), main)).toThrow(
+					'preview.realtime.allowedOrigins for branch "main": the function must return an array of origins, such as ["https://app.example.com"], got a Promise. It can\'t be async',
+				);
+			}
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(unhandled).toEqual([]);
+		} finally {
+			process.off("unhandledRejection", listener);
+		}
+	});
+
+	test("reports a function that throws with the branch name", () => {
+		const config = defineConfig({
+			preview: {
+				realtime: {
+					allowedOrigins: () => {
+						throw new Error("no origin for this branch");
+					},
+				},
+			},
+		});
+		expect(() => resolveConfig(config, preview)).toThrow(
+			/preview\.realtime\.allowedOrigins threw while evaluating branch "preview\/pr-7"\.\n {2}- no origin for this branch/,
 		);
 	});
 });
@@ -139,6 +421,34 @@ describe("resolveConfig", () => {
 		});
 		expect(resolved.dataApiEnabled).toBe(false);
 		expect(resolved.dataApiPolicy).toBe("omitted");
+	});
+
+	test("resolves the search toggle to enabled, disabled, or omitted", () => {
+		const policy = (search?: ServiceToggleInput) =>
+			resolveConfig(
+				defineConfig(search === undefined ? {} : { search }),
+				{
+					name: "main",
+					exists: true,
+				},
+			).searchPolicy;
+		expect(policy(true)).toBe("enabled");
+		expect(policy({})).toBe("enabled");
+		expect(policy({ enabled: true })).toBe("enabled");
+		expect(policy(false)).toBe("disabled");
+		expect(policy({ enabled: false })).toBe("disabled");
+		expect(policy()).toBe("omitted");
+	});
+
+	test("rejects a search value that is not a service toggle", () => {
+		expect(() => defineConfig({ search: "lakebase" } as never)).toThrow(
+			/search/,
+		);
+		expect(() =>
+			defineConfig({
+				search: { extensions: ["lakebase_text"] },
+			} as never),
+		).toThrow(/extensions/);
 	});
 
 	test("normalizes Realtime enablement, options, disablement, and omission", () => {

@@ -57,6 +57,7 @@ it("kind narrows NeonResult.error to the matching subclass", async () => {
 		expectTypeOf(error).toEqualTypeOf<NeonNotFoundError>();
 		expectTypeOf(error.status).toEqualTypeOf<number>();
 		expectTypeOf(error.requestId).toEqualTypeOf<string | undefined>();
+		expectTypeOf(error.cfRay).toEqualTypeOf<string | undefined>();
 		// @ts-expect-error reason is a network-error field
 		error.reason;
 	}

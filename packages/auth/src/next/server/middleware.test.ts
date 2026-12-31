@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { NEON_AUTH_SESSION_CHALLENGE_COOKIE_NAME } from "@/server/constants";
 import { neonAuthMiddleware } from "./middleware";
 
 const config = {
@@ -88,6 +89,100 @@ describe("neonAuthMiddleware publicRoutes validation", () => {
 		const other = await run("/dashboard", { publicRoutes });
 		expect(other.headers.get("location")).toBe(
 			"https://app.example.com/auth/sign-in",
+		);
+	});
+});
+
+describe("neonAuthMiddleware basePath", () => {
+	const VERIFIER = "neon_auth_session_verifier";
+	const challengeCookie = `${NEON_AUTH_SESSION_CHALLENGE_COOKIE_NAME}=challenge`;
+	let fetchMock: ReturnType<typeof vi.fn>;
+
+	const runWithVerifier = (pathAndQuery: string, basePath?: string) =>
+		neonAuthMiddleware({ ...config, ...(basePath ? { basePath } : {}) })(
+			new NextRequest(`https://app.example.com${pathAndQuery}`, {
+				headers: { cookie: challengeCookie },
+			}),
+		);
+
+	beforeEach(() => {
+		fetchMock = vi.fn(async () =>
+			Response.json(
+				{
+					error: "Verification not found",
+					code: "VERIFICATION_NOT_FOUND",
+				},
+				{ status: 400 },
+			),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	test("passes an API fetch under a custom basePath through to the route handler", async () => {
+		const response = await runWithVerifier(
+			`/auth/get-session?${VERIFIER}=spent`,
+			"/auth",
+		);
+
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(response.headers.get("location")).toBeNull();
+		expect(response.headers.get("x-middleware-next")).toBe("1");
+	});
+
+	test("exchanges the same request when basePath is left at its default", async () => {
+		const response = await runWithVerifier(
+			`/auth/get-session?${VERIFIER}=spent`,
+		);
+
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(response.headers.get("location")).toBe(
+			"https://app.example.com/auth/get-session?error=VERIFICATION_NOT_FOUND",
+		);
+	});
+
+	test("still redirects a page navigation without the verifier", async () => {
+		const response = await runWithVerifier(
+			`/dashboard?${VERIFIER}=spent`,
+			"/auth",
+		);
+
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(response.headers.get("location")).toBe(
+			"https://app.example.com/dashboard?error=VERIFICATION_NOT_FOUND",
+		);
+	});
+
+	test("skips authentication under the custom basePath instead of /api/auth", async () => {
+		const custom = neonAuthMiddleware({ ...config, basePath: "/auth" });
+
+		const underBasePath = await custom(
+			new NextRequest("https://app.example.com/auth/get-session"),
+		);
+		expect(underBasePath.headers.get("location")).toBeNull();
+
+		const defaultMount = await custom(
+			new NextRequest("https://app.example.com/api/auth/get-session"),
+		);
+		expect(defaultMount.headers.get("location")).toBe(
+			"https://app.example.com/auth/sign-in",
+		);
+	});
+
+	test.each([
+		["an empty string", ""],
+		["the site root", "/"],
+		["a slash-only path", "//"],
+		["a path without a leading slash", "api/auth"],
+		["a path with a query", "/auth?x=1"],
+		["a path with a fragment", "/auth#x"],
+		["a path with a trailing slash", "/auth/"],
+	])("rejects %s", (_case, basePath) => {
+		expect(() => neonAuthMiddleware({ ...config, basePath })).toThrow(
+			/basePath must be/,
 		);
 	});
 });

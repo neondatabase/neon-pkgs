@@ -1,4 +1,8 @@
-import { type ParsedMvccSnapshot, parseMvccSnapshot } from "../mvcc.js";
+import {
+	mergeMvccSnapshots,
+	type ParsedMvccSnapshot,
+	parseMvccSnapshot,
+} from "../mvcc.js";
 import { ProtocolError } from "../protocol/codec.js";
 import type {
 	MvccSnapshot,
@@ -6,12 +10,24 @@ import type {
 	WireChange,
 	WireRow,
 } from "../protocol/messages.js";
-
+import { PublicLiveQueryError } from "../query-error.js";
 import { validateChangeOrder } from "./ordered-changes.js";
+import {
+	type BufferedTick,
+	inScope,
+	Membership,
+	planInstall,
+	type RoundPlan,
+	roundPlan,
+	samePlan,
+} from "./rounds.js";
+import { PendingSubsetRead, type SubsetReadCallbacks } from "./subset-read.js";
 
 export interface ReconciledBatch {
 	readonly changes: readonly WireChange[];
 	readonly txids: readonly string[];
+	/** Original subset rows occupy the first rowCount changes, before replay. */
+	readonly subset?: { readonly subsetId: string; readonly rowCount: number };
 }
 
 export interface ReconciliationTarget {
@@ -34,7 +50,7 @@ export interface ReconciliationTarget {
 	caughtUp(): void;
 	/** Observe a baseline sync after installation and before application callbacks. */
 	baselineSyncCompleted(batchCount: number): void;
-	/** Leave `live` while the proxy obtains a replacement baseline. */
+	/** Invalidate the consumer's state at a committed epoch reset. */
 	resetRequired(): void;
 	/** Fail only this subscription when decoding its values fails. */
 	decodeFailed(error: unknown): void;
@@ -46,12 +62,14 @@ export interface AddReconciliationTarget {
 	readonly firstSequence: string;
 	readonly columnCount: number;
 	readonly target: ReconciliationTarget;
+	/** On-demand targets consume changes without an initial baseline. */
+	readonly mode?: "eager" | "on-demand";
 	readonly lifecycle?: ReconciliationLifecycle;
 }
 
 /** Observe reconciliation milestones without wrapping the delivery target. */
 export interface ReconciliationLifecycle {
-	baselineCompleted(): void;
+	ready(): void;
 	interrupted(): void;
 }
 
@@ -71,6 +89,8 @@ interface BaselineSyncVersion {
 interface PendingBaselineSync {
 	readonly version: BaselineSyncVersion;
 	readonly mvcc: MvccSnapshot;
+	/** Present for a selected round; absent for an epoch's first baseline. */
+	readonly round?: RoundPlan;
 	nextBatch: number;
 	rows: WireRow[];
 	rowKeys: Set<string>;
@@ -78,6 +98,7 @@ interface PendingBaselineSync {
 
 interface TargetState {
 	readonly target: ReconciliationTarget;
+	readonly onDemand: boolean;
 	readonly lifecycle?: ReconciliationLifecycle;
 	readonly columnCount: number;
 	active: boolean;
@@ -85,7 +106,16 @@ interface TargetState {
 	nextSequence: bigint;
 	latestBaselineSync?: BaselineSyncVersion;
 	baselineSync?: PendingBaselineSync;
-	backlog: ReconciledBatch[];
+	subset?: PendingSubsetRead;
+	/**
+	 * Every received tick the live query does not show. Once live, it is empty
+	 * or starts with the first unresolved hole.
+	 */
+	backlog: BufferedTick[];
+	/** The visible row keys and their segments. */
+	readonly members: Membership;
+	/** Fixed by the first selected round, for this live ID across epochs. */
+	ordered?: boolean;
 	live: boolean;
 }
 
@@ -93,6 +123,7 @@ interface StagedTarget {
 	readonly changes: WireChange[];
 	readonly txids: readonly string[];
 	readonly nextSequence: bigint;
+	hole: boolean;
 }
 
 interface StagedReset {
@@ -114,8 +145,13 @@ type ReconciliationMessage = Extract<
 			| "baseline_sync_start"
 			| "baseline_sync_batch"
 			| "baseline_sync_end"
+			| "subset_start"
+			| "subset_batch"
+			| "subset_end"
+			| "subset_error"
 			| "open"
 			| "keyed_results"
+			| "segments_pending"
 			| "reset_required"
 			| "commit"
 			| "progress";
@@ -130,6 +166,7 @@ type ReconciliationMessage = Extract<
  */
 export class BaselineSyncPublicationReconciler {
 	private readonly targets = new Map<string, TargetState>();
+	private readonly subsets = new Map<string, PendingSubsetRead>();
 	private publication?: PendingPublication;
 
 	constructor(
@@ -142,24 +179,274 @@ export class BaselineSyncPublicationReconciler {
 		}
 		this.targets.set(input.liveId, {
 			target: input.target,
+			onDemand: input.mode === "on-demand",
 			lifecycle: input.lifecycle,
 			columnCount: input.columnCount,
 			active: true,
 			epoch: BigInt(input.epoch),
 			nextSequence: BigInt(input.firstSequence),
 			backlog: [],
-			live: false,
+			members: new Membership(),
+			live: input.mode === "on-demand",
 		});
+	}
+
+	/** Register before sending a read; cancellation retires only that read. */
+	registerSubset(
+		liveId: string,
+		subsetId: string,
+		callbacks: SubsetReadCallbacks,
+	): {
+		readonly epoch: string;
+		cancel(reason?: unknown): void;
+	} {
+		const state = this.target(liveId);
+		if (!state.active || !state.onDemand)
+			throw new PublicLiveQueryError(
+				"invalidated",
+				false,
+				"Subset reads require an active on-demand subscription",
+			);
+		if (this.subsets.has(subsetId))
+			throw new ProtocolError("duplicate subset ID");
+		const read = new PendingSubsetRead(
+			liveId,
+			subsetId,
+			state.epoch,
+			callbacks,
+		);
+		this.subsets.set(subsetId, read);
+		return {
+			epoch: state.epoch.toString(),
+			cancel: (
+				reason = new PublicLiveQueryError(
+					"cancelled",
+					false,
+					"Subset read cancelled",
+				),
+			) => {
+				if (this.subsets.get(subsetId) !== read) return;
+				const proof = read.takeProgress();
+				const observer = read.detach();
+				if (!observer) return;
+				try {
+					if (state.subset === read)
+						this.flushSubsetBacklog(state, proof);
+				} finally {
+					observer.failed(reason);
+				}
+			},
+		};
+	}
+
+	private subsetTarget(message: {
+		live_id: string;
+		epoch: string;
+		subset_id: string;
+	}): { state: TargetState; read: PendingSubsetRead } | undefined {
+		const state = this.target(message.live_id);
+		if (!state.active || BigInt(message.epoch) < state.epoch)
+			return undefined;
+		const read = this.subsets.get(message.subset_id);
+		if (
+			BigInt(message.epoch) !== state.epoch ||
+			!read ||
+			read.liveId !== message.live_id ||
+			read.epoch !== state.epoch
+		)
+			throw new ProtocolError("invalid subset target");
+		return { state, read };
+	}
+
+	private subsetStart(
+		message: Extract<ReconciliationMessage, { type: "subset_start" }>,
+		mvcc?: ParsedMvccSnapshot,
+	): void {
+		const found = this.subsetTarget(message);
+		if (!found) return;
+		const { state, read } = found;
+		if (
+			state.subset ||
+			BigInt(message.first_sequence) !== state.nextSequence ||
+			state.backlog.length !== 0
+		)
+			throw new ProtocolError("invalid subset stream cut");
+		if (!mvcc) parseMvccSnapshot(message.mvcc);
+		read.start();
+		state.subset = read;
+	}
+
+	private subsetBatch(
+		message: Extract<ReconciliationMessage, { type: "subset_batch" }>,
+	): void {
+		const found = this.subsetTarget(message);
+		if (!found) return;
+		if (found.state.subset !== found.read)
+			throw new ProtocolError("subset batch without start");
+		found.read.append(message.index, message.rows, found.state.columnCount);
+	}
+
+	private subsetEnd(
+		message: Extract<ReconciliationMessage, { type: "subset_end" }>,
+	): void {
+		const found = this.subsetTarget(message);
+		if (!found) return;
+		const { state, read } = found;
+		if (state.subset !== read)
+			throw new ProtocolError("subset end without start");
+		const rows = read.finish(message.batch_count);
+		if (!read.active) {
+			this.subsets.delete(read.subsetId);
+			state.subset = undefined;
+			return;
+		}
+		const held = state.backlog;
+		const changes: WireChange[] = rows.map((row) => ({
+			op: "upsert",
+			row_key: row.row_key,
+			values: row.values,
+		}));
+		const txids = new Set<string>();
+		for (const tick of held) {
+			for (const change of tick.batch.changes) changes.push(change);
+			for (const txid of tick.batch.txids) txids.add(txid);
+		}
+		const batch: ReconciledBatch = Object.freeze({
+			changes: Object.freeze(changes),
+			txids: Object.freeze([...txids]),
+			subset: Object.freeze({
+				subsetId: read.subsetId,
+				rowCount: rows.length,
+			}),
+		});
+		const current = () =>
+			this.targets.get(read.liveId) === state &&
+			state.active &&
+			read.active &&
+			state.subset === read;
+		const retireTerminal = () => {
+			if (this.subsets.get(read.subsetId) === read)
+				this.subsets.delete(read.subsetId);
+			if (state.subset === read) state.subset = undefined;
+		};
+		try {
+			const install = state.target.prepare(undefined, [batch]);
+			if (!current()) {
+				retireTerminal();
+				return;
+			}
+			install();
+		} catch (error) {
+			if (!current()) {
+				retireTerminal();
+				return;
+			}
+			if (error instanceof ProtocolError) throw error;
+			const observer = read.detach();
+			state.active = false;
+			state.live = false;
+			state.subset = undefined;
+			this.subsets.delete(read.subsetId);
+			this.releaseBacklog(state);
+			this.invalidateSubsets(state);
+			try {
+				state.target.decodeFailed(error);
+			} finally {
+				observer?.failed(error);
+			}
+			return;
+		}
+		const proof = read.takeProgress();
+		const observer = read.detach();
+		this.subsets.delete(read.subsetId);
+		state.subset = undefined;
+		state.backlog = [];
+		// Retire completion before application callbacks can cancel or unsubscribe.
+		state.target.publishBatch(batch);
+		for (const tick of held)
+			if (tick.proof) state.target.applyProgress(tick.proof);
+		if (proof) state.target.applyProgress(proof);
+		observer?.completed();
+	}
+
+	private subsetError(
+		message: Extract<ReconciliationMessage, { type: "subset_error" }>,
+	): void {
+		const found = this.subsetTarget(message);
+		if (!found) return;
+		const { state, read } = found;
+		const proof = read.takeProgress();
+		const observer = read.detach();
+		this.subsets.delete(read.subsetId);
+		try {
+			if (state.subset === read) {
+				state.subset = undefined;
+				this.flushSubsetBacklog(state, proof);
+			}
+		} finally {
+			observer?.failed(
+				new PublicLiveQueryError(
+					message.code,
+					[
+						"backend_unavailable",
+						"backend_overloaded",
+						"resource_exhausted",
+					].includes(message.code),
+					message.message,
+					{ sqlState: message.sqlstate },
+				),
+			);
+		}
+	}
+
+	private flushSubsetBacklog(
+		state: TargetState,
+		proof?: ParsedMvccSnapshot,
+	): void {
+		const held = state.backlog;
+		const batches = held.map((tick) => tick.batch);
+		try {
+			const install = state.target.prepare(undefined, batches);
+			if (!state.active || state.backlog !== held) return;
+			install();
+		} catch (error) {
+			if (error instanceof ProtocolError) throw error;
+			state.active = false;
+			state.live = false;
+			this.releaseBacklog(state);
+			state.target.decodeFailed(error);
+			return;
+		}
+		state.backlog = [];
+		for (const batch of batches) state.target.publishBatch(batch);
+		for (const tick of held)
+			if (tick.proof) state.target.applyProgress(tick.proof);
+		if (proof) state.target.applyProgress(proof);
+	}
+
+	private invalidateSubsets(state: TargetState, retryable = false): void {
+		state.subset = undefined;
+		for (const [id, read] of this.subsets) {
+			if (this.targets.get(read.liveId) !== state) continue;
+			this.subsets.delete(id);
+			read.detach()?.failed(
+				new PublicLiveQueryError(
+					"invalidated",
+					retryable,
+					"Subset read invalidated",
+				),
+			);
+		}
 	}
 
 	/**
 	 * Stop local delivery while retaining protocol state until unsubscribe is
-	 * acknowledged.
+	 * acknowledged. Decoding may already have marked the target inactive.
 	 */
 	deactivate(liveId: string): void {
 		const state = this.target(liveId);
-		if (!state.active) return;
 		state.active = false;
+		this.invalidateSubsets(state);
 		state.baselineSync = undefined;
 		this.releaseBacklog(state);
 		state.live = false;
@@ -170,6 +457,10 @@ export class BaselineSyncPublicationReconciler {
 	remove(liveId: string): void {
 		const state = this.targets.get(liveId);
 		if (!state) return;
+		this.invalidateSubsets(state);
+		for (const [id, read] of this.subsets) {
+			if (read.liveId === liveId) this.subsets.delete(id);
+		}
 		this.releaseBacklog(state);
 		this.publication?.batches.delete(liveId);
 		this.publication?.resets.delete(liveId);
@@ -177,11 +468,26 @@ export class BaselineSyncPublicationReconciler {
 	}
 
 	clear(): void {
+		for (const state of this.targets.values())
+			this.invalidateSubsets(state);
+		this.subsets.clear();
 		this.targets.clear();
 		this.publication = undefined;
 	}
 
 	accept(message: ReconciliationMessage, mvcc?: ParsedMvccSnapshot): void {
+		if (this.publication && message.type.startsWith("subset_"))
+			throw new ProtocolError("subset read interrupted a publication");
+		if (
+			(message.type === "baseline_sync_start" ||
+				message.type === "baseline_sync_batch" ||
+				message.type === "baseline_sync_end") &&
+			this.target(message.live_id).onDemand
+		) {
+			throw new ProtocolError(
+				"on-demand subscriptions cannot receive baselines",
+			);
+		}
 		if (
 			this.publication &&
 			(message.type === "baseline_sync_start" ||
@@ -191,11 +497,23 @@ export class BaselineSyncPublicationReconciler {
 			throw new ProtocolError("baseline sync interrupted a publication");
 		}
 		switch (message.type) {
+			case "subset_start":
+				this.subsetStart(message, mvcc);
+				return;
+			case "subset_batch":
+				this.subsetBatch(message);
+				return;
+			case "subset_end":
+				this.subsetEnd(message);
+				return;
+			case "subset_error":
+				this.subsetError(message);
+				return;
 			case "progress":
 				this.progress(mvcc ?? parseMvccSnapshot(message.mvcc));
 				return;
 			case "baseline_sync_start":
-				this.baselineSyncStart(message);
+				this.baselineSyncStart(message, mvcc);
 				return;
 			case "baseline_sync_batch":
 				this.baselineSyncBatch(message);
@@ -208,6 +526,9 @@ export class BaselineSyncPublicationReconciler {
 				return;
 			case "keyed_results":
 				this.keyedResults(message);
+				return;
+			case "segments_pending":
+				this.segmentsPending(message);
 				return;
 			case "reset_required":
 				this.stageReset(message);
@@ -229,7 +550,19 @@ export class BaselineSyncPublicationReconciler {
 		// replays an ordered proof after each baseline finishes, even when idle.
 		// Never cache a connection proof for a later admission or reset epoch.
 		for (const state of this.targets.values()) {
-			if (state.active && state.live) state.target.applyProgress(mvcc);
+			if (!state.active || !state.live) continue;
+			if (state.subset?.active) {
+				state.subset.holdProgress(mvcc);
+				continue;
+			}
+			// A live query with an unresolved hole holds the proof with the last
+			// tick it has received, until an install shows that tick.
+			const held = state.backlog.at(-1);
+			if (!held) state.target.applyProgress(mvcc);
+			else
+				held.proof = held.proof
+					? mergeMvccSnapshots(held.proof, mvcc)
+					: mvcc;
 		}
 	}
 
@@ -238,6 +571,7 @@ export class BaselineSyncPublicationReconciler {
 			ReconciliationMessage,
 			{ type: "baseline_sync_start" }
 		>,
+		mvcc: ParsedMvccSnapshot | undefined,
 	): void {
 		const state = this.target(message.live_id);
 		if (!state.active) return;
@@ -250,17 +584,28 @@ export class BaselineSyncPublicationReconciler {
 			isOlder(version, state.latestBaselineSync)
 		)
 			return;
+		// An epoch's first baseline replaces everything; a selected round
+		// arrives only while live.
 		if (
 			version.epoch !== state.epoch ||
 			sameVersion(version, state.latestBaselineSync) ||
-			state.live
+			(message.scope.kind === "selected") !== state.live
 		) {
 			throw new ProtocolError("invalid baseline sync start");
 		}
+		const round =
+			message.scope.kind === "selected"
+				? roundPlan(
+						message.scope,
+						mvcc ?? parseMvccSnapshot(message.mvcc),
+					)
+				: undefined;
+		if (round) this.checkRoundStart(state, round);
 		state.latestBaselineSync = version;
 		state.baselineSync = {
 			version,
 			mvcc: message.mvcc,
+			round,
 			nextBatch: 0,
 			rows: [],
 			rowKeys: new Set(),
@@ -305,6 +650,12 @@ export class BaselineSyncPublicationReconciler {
 					"baseline sync contains a duplicate row key",
 				);
 			}
+			if (
+				baselineSync.round &&
+				!inScope(baselineSync.round, row.row_key, row.segment_tag)
+			) {
+				throw new ProtocolError("a round row is outside its scope");
+			}
 			baselineSync.rowKeys.add(row.row_key);
 			baselineSync.rows.push(row);
 		}
@@ -334,11 +685,23 @@ export class BaselineSyncPublicationReconciler {
 		) {
 			throw new ProtocolError("invalid baseline sync end");
 		}
+		if (baselineSync.round) {
+			this.installRound(
+				message.live_id,
+				state,
+				baselineSync,
+				message.batch_count,
+			);
+			return;
+		}
 		// The exact-frontier baseline-sync contract guarantees that every
 		// subsequently delivered publication is newer than the baseline. Replay
-		// the complete contiguous backlog; interpreting transaction IDs against
-		// the informational MVCC fields can incorrectly discard valid changes.
-		const replay = state.backlog;
+		// the contiguous backlog up to the first hole; interpreting transaction
+		// IDs against the informational MVCC fields can incorrectly discard
+		// valid changes.
+		const hole = state.backlog.findIndex((tick) => tick.hole);
+		const shown = hole === -1 ? state.backlog.length : hole;
+		const replay = state.backlog.slice(0, shown).map((tick) => tick.batch);
 		const rows = Object.freeze([...baselineSync.rows]);
 		try {
 			const install = state.target.prepare(rows, replay);
@@ -352,13 +715,15 @@ export class BaselineSyncPublicationReconciler {
 			state.target.decodeFailed(error);
 			return;
 		}
+		state.members.reset(rows);
+		for (const batch of replay) state.members.apply(batch.changes);
 		state.baselineSync = undefined;
-		this.releaseBacklog(state);
+		state.backlog = state.backlog.slice(shown);
 		state.target.baselineSyncCompleted(message.batch_count);
 		state.target.publishReset(rows, baselineSync.mvcc);
 		for (const batch of replay) state.target.publishBatch(batch);
 		state.live = true;
-		state.lifecycle?.baselineCompleted();
+		state.lifecycle?.ready();
 		state.target.caughtUp();
 	}
 
@@ -388,19 +753,18 @@ export class BaselineSyncPublicationReconciler {
 			}
 			bodyTargets.add(target.live_id);
 			if (!state.active) continue;
-			const sequence = BigInt(target.sequence);
-			const existing = publication.batches.get(target.live_id);
-			if (
-				publication.resets.has(target.live_id) ||
-				state.epoch !== BigInt(target.epoch) ||
-				state.nextSequence !== sequence ||
-				(existing &&
-					(existing.nextSequence !== sequence + 1n ||
-						!sameStrings(existing.txids, message.txids)))
-			) {
-				throw new ProtocolError("invalid publication target");
-			}
+			const existing = this.stagedTarget(
+				publication,
+				state,
+				target,
+				message.txids,
+			);
 			for (const change of message.changes) {
+				if (state.onDemand && change.op === "move") {
+					throw new ProtocolError(
+						"on-demand subscriptions cannot receive moves",
+					);
+				}
 				if (
 					change.op === "upsert" &&
 					change.values.length !== state.columnCount
@@ -411,15 +775,82 @@ export class BaselineSyncPublicationReconciler {
 				}
 			}
 			if (existing) {
-				existing.changes.push(...message.changes);
+				// A body is wire-sized; spreading it as arguments can exceed the
+				// engine's argument limit.
+				for (const change of message.changes)
+					existing.changes.push(change);
 			} else {
 				publication.batches.set(target.live_id, {
 					changes: [...message.changes],
 					txids: message.txids,
-					nextSequence: sequence + 1n,
+					nextSequence: BigInt(target.sequence) + 1n,
+					hole: false,
 				});
 			}
 		}
+	}
+
+	private segmentsPending(
+		message: Extract<ReconciliationMessage, { type: "segments_pending" }>,
+	): void {
+		const publication = this.publicationBody(
+			message.publication_id,
+			message.index,
+		);
+		for (const target of message.targets) {
+			const state = this.target(target.live_id);
+			if (!state.active) continue;
+			if (state.onDemand) {
+				throw new ProtocolError(
+					"on-demand subscriptions cannot receive segment rounds",
+				);
+			}
+			const existing = this.stagedTarget(
+				publication,
+				state,
+				target,
+				message.txids,
+			);
+			if (existing) {
+				existing.hole = true;
+			} else {
+				publication.batches.set(target.live_id, {
+					changes: [],
+					txids: message.txids,
+					nextSequence: BigInt(target.sequence) + 1n,
+					hole: true,
+				});
+			}
+		}
+	}
+
+	/**
+	 * Check one body's target against the tick staged for it so far: every body
+	 * for one live ID in one publication carries the same sequence and txids.
+	 */
+	private stagedTarget(
+		publication: PendingPublication,
+		state: TargetState,
+		target: {
+			readonly live_id: string;
+			readonly epoch: string;
+			readonly sequence: string;
+		},
+		txids: readonly string[],
+	): StagedTarget | undefined {
+		const sequence = BigInt(target.sequence);
+		const existing = publication.batches.get(target.live_id);
+		if (
+			publication.resets.has(target.live_id) ||
+			state.epoch !== BigInt(target.epoch) ||
+			state.nextSequence !== sequence ||
+			(existing &&
+				(existing.nextSequence !== sequence + 1n ||
+					!sameStrings(existing.txids, txids)))
+		) {
+			throw new ProtocolError("invalid publication target");
+		}
+		return existing;
 	}
 
 	private stageReset(
@@ -473,8 +904,14 @@ export class BaselineSyncPublicationReconciler {
 				changes: Object.freeze([...staged.changes]),
 				txids: Object.freeze([...staged.txids]),
 			});
+			// A hole, and every tick after an unresolved one, stays buffered.
+			const applies =
+				state.live &&
+				!staged.hole &&
+				state.backlog.length === 0 &&
+				!state.subset?.active;
 			try {
-				const install = state.live
+				const install = applies
 					? state.target.prepare(undefined, [batch])
 					: undefined;
 				// Application parsers may close the client and clear this publication.
@@ -492,8 +929,12 @@ export class BaselineSyncPublicationReconciler {
 			if (failure) {
 				state.active = false;
 				state.live = false;
-			} else if (install) install();
-			else state.backlog.push(batch);
+			} else if (install) {
+				install();
+				// On-demand recipients have incomplete membership and never apply
+				// selected rounds. Do not retain the keys of observed live rows.
+				if (!state.onDemand) state.members.apply(batch.changes);
+			} else state.backlog.push({ batch, hole: staged.hole });
 		}
 		const resetStates: TargetState[] = [];
 		for (const [liveId, reset] of publication.resets) {
@@ -502,14 +943,16 @@ export class BaselineSyncPublicationReconciler {
 			state.nextSequence = reset.firstSequence;
 			state.latestBaselineSync = undefined;
 			state.baselineSync = undefined;
+			this.invalidateSubsets(state, true);
 			this.releaseBacklog(state);
-			state.live = false;
+			state.live = state.onDemand;
 			resetStates.push(state);
 		}
 		this.events.publicationCommitted(bodyCount);
 		for (const state of resetStates) {
 			state.lifecycle?.interrupted();
 			state.target.resetRequired();
+			if (state.onDemand) state.lifecycle?.ready();
 		}
 		for (const { state, failure } of committed) {
 			if (failure) state.target.decodeFailed(failure.error);
@@ -533,6 +976,88 @@ export class BaselineSyncPublicationReconciler {
 		}
 		publication.nextBody += 1;
 		return publication;
+	}
+
+	/**
+	 * Check a selected round's start. Its covered range runs from the first
+	 * unresolved hole through ticks already received, and a retry repeats the
+	 * staged round's plan.
+	 */
+	private checkRoundStart(state: TargetState, round: RoundPlan): void {
+		const firstHole = state.nextSequence - BigInt(state.backlog.length);
+		if (
+			!state.backlog[0]?.hole ||
+			round.from !== firstHole ||
+			round.through < round.from ||
+			round.through >= state.nextSequence
+		) {
+			throw new ProtocolError("invalid covered range");
+		}
+		const staged = state.baselineSync?.round;
+		if (staged && !samePlan(staged, round)) {
+			throw new ProtocolError("a retry changed its round's plan");
+		}
+		if (state.ordered !== undefined && state.ordered !== round.ordered) {
+			throw new ProtocolError("a selected round changed its ordering");
+		}
+		state.ordered = round.ordered;
+	}
+
+	/**
+	 * Install a selected round at its end: the covered ticks, the round and the
+	 * later ticks up to the next hole become visible in one step, as ordinary
+	 * updates.
+	 */
+	private installRound(
+		liveId: string,
+		state: TargetState,
+		staged: PendingBaselineSync,
+		batchCount: number,
+	): void {
+		const round = staged.round as RoundPlan;
+		const covered =
+			Number(
+				round.through -
+					(state.nextSequence - BigInt(state.backlog.length)),
+			) + 1;
+		const plan = planInstall(
+			state.members,
+			state.backlog,
+			covered,
+			round,
+			staged.rows,
+		);
+		const batches = [plan.batch, ...plan.later.map((tick) => tick.batch)];
+		// Application parsers may close the client or its transport, which
+		// retires this target; then abandon the install and any decoding error.
+		const current = () =>
+			this.targets.get(liveId) === state &&
+			state.active &&
+			state.baselineSync === staged;
+		let install: () => void;
+		try {
+			install = state.target.prepare(undefined, batches);
+		} catch (error) {
+			if (!current()) return;
+			if (error instanceof ProtocolError) throw error;
+			state.baselineSync = undefined;
+			this.releaseBacklog(state);
+			state.active = false;
+			state.live = false;
+			state.target.decodeFailed(error);
+			return;
+		}
+		if (!current()) return;
+		install();
+		for (const batch of batches) state.members.apply(batch.changes);
+		const released = state.backlog.splice(0, plan.shown);
+		state.baselineSync = undefined;
+		state.target.baselineSyncCompleted(batchCount);
+		for (const batch of batches) state.target.publishBatch(batch);
+		state.target.applyProgress(round.mvcc);
+		for (const tick of released) {
+			if (tick.proof) state.target.applyProgress(tick.proof);
+		}
 	}
 
 	private releaseBacklog(state: TargetState): void {

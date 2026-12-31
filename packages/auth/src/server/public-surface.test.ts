@@ -43,6 +43,7 @@ describe("@neon/auth/server public surface", () => {
 			  "resolveNeonAuthLogging",
 			  "serializeSetCookie",
 			  "shouldProtectRoute",
+			  "validateBasePath",
 			  "validateCookieConfig",
 			  "validateSessionData",
 			]
@@ -58,6 +59,7 @@ describe("@neon/auth/server public surface", () => {
 		expect(typeof ServerToolkit.processAuthMiddleware).toBe("function");
 		expect(typeof ServerToolkit.shouldProtectRoute).toBe("function");
 		expect(typeof ServerToolkit.checkSessionRequired).toBe("function");
+		expect(typeof ServerToolkit.validateBasePath).toBe("function");
 		expect(typeof ServerToolkit.validateCookieConfig).toBe("function");
 		expect(typeof ServerToolkit.resolveNeonAuthLogging).toBe("function");
 		expect(typeof ServerToolkit.classifyFetchFailure).toBe("function");

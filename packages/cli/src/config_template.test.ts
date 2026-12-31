@@ -46,13 +46,14 @@ export default defineConfig({
   },
   auth: true,
   dataApi: true,
+  search: true,
   aiGateway: true,
   functions: {
     hello: { name: "Hello World", source: "./hello.ts" },
   },
   buckets: {
     // "private" is the default; use "public_read" for anonymous reads
-    assets: { access: "private" },
+    uploads: { access: "private" },
   },
   // Branch policy: per-branch tuning
   branch: (branch) => {
@@ -147,7 +148,7 @@ export default defineConfig({
 		expect(rendered).toContain("auth: false,");
 		expect(rendered).not.toContain("preview");
 		expect(rendered).toContain("buckets: {");
-		expect(rendered).toContain('assets: { access: "private" },');
+		expect(rendered).toContain('uploads: { access: "private" },');
 		expect(rendered).not.toContain("aiGateway");
 		expect(rendered).not.toContain("functions");
 	});
@@ -237,6 +238,20 @@ export default defineConfig({
   preview: {
     realtime: true,
   },
+});
+`);
+	});
+
+	it("seeds search: true after the Data API", () => {
+		const { source, seeded } = renderNeonConfigFromView(
+			{ auth: true, dataApi: true, search: true },
+			"main",
+		);
+		expect(seeded).toBe(true);
+		expect(source).toContain(`export default defineConfig({
+  auth: true,
+  dataApi: true,
+  search: true,
 });
 `);
 	});

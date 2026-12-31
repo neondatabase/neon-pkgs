@@ -1,5 +1,267 @@
 # @neon/tools
 
+## 4.1.1
+
+### Patch Changes
+
+- b10bdf0: When a project has no room for another root branch, creating a schema-only branch or restoring a snapshot now fails with a message that says which branches count toward the limit and how to make room. Before, it said only `root branches limit exceeded`. The `branches.delete` tool no longer says that root branches can't be deleted.
+- Updated dependencies [26bce2e]
+- Updated dependencies [b10bdf0]
+  - @neon/sdk@8.1.0
+  - @neon/effect@0.6.3
+
+## 4.1.0
+
+### Minor Changes
+
+- fc32a13: `branches.create` accepts `schema_only: true`, which copies the parent's schema without its rows. It works with `parent_id`, `parent_lsn`, `parent_timestamp`, and `compute`, and rejects `no_compute`.
+
+## 4.0.2
+
+### Patch Changes
+
+- 6163211: `resources.search`, `migrations.prepare` and `queryTuning.prepare` now retry their shared-projects and branch-creation requests: on `423`, `429` and `503`, and once when an OAuth token is rejected.
+- Updated dependencies [6163211]
+  - @neon/sdk@8.0.2
+  - @neon/effect@0.6.2
+
+## 4.0.1
+
+### Patch Changes
+
+- aaedecf: The `functions.customDomains.register` tool now explains when an organization-owned project is required and which TXT record to publish before registration if DNS verification is enforced.
+- Updated dependencies [aaedecf]
+  - @neon/sdk@8.0.1
+  - @neon/effect@0.6.1
+
+## 4.0.0
+
+### Major Changes
+
+- cccecff: Add `step` to Loki range queries in `neon.logs.loki.queryRange({ step })` and the `logs.loki.queryRange` tool. `LokiQueryRangeResponse.data` is now a union of `streams` and `matrix` results, with histogram series typed as `LokiMetricSeries`; check `data.resultType` (`result.data.data.resultType` for tool results) before reading `stream` or `metric` labels.
+
+### Patch Changes
+
+- Updated dependencies [cccecff]
+  - @neon/sdk@8.0.0
+  - @neon/effect@0.6.0
+
+## 3.4.2
+
+### Patch Changes
+
+- 1c5c5f9: `schema.describeTable` (`describe_table_schema` over MCP) now lists the indexes of a partitioned table and of a materialized view. It returned an empty `indexes` list for both.
+
+## 3.4.1
+
+### Patch Changes
+
+- 885fcaa: `docs.get` (`get_doc`) throws `NeonClientError` without a request when the slug doesn't start with a letter or digit or contains anything other than letters, digits, `/`, `-`, `_` and `.`, such as a percent escape, `?`, `#` or whitespace. Such a slug used to change the requested URL, so the tool threw a plain `Error` on neon.com's 400 or 403, or returned a different page.
+
+## 3.4.0
+
+### Minor Changes
+
+- aabbf16: `functions.deploy` accepts and returns `concurrency`, the per-instance WebSocket connection limit. On supported projects, you can change it without uploading a new bundle.
+
+### Patch Changes
+
+- Updated dependencies [aabbf16]
+  - @neon/sdk@7.25.0
+
+## 3.3.2
+
+### Patch Changes
+
+- 621f3d8: The `logs.loki.queryRange` tool description and `neon logs loki --help` now document `sum by (...) (count_over_time(...))` count queries and string metadata filters such as `{entity_type="pg_endpoint"} | log_source="postgres"`. The tool's output schema types the `matrix` that count queries return.
+
+## 3.3.1
+
+### Patch Changes
+
+- 656893f: `queries.listSlow` (`list_slow_queries`) returns only statements that ran in the selected database. Before, it ranked statements from every database on the compute, so another database's queries could fill the result.
+
+## 3.3.0
+
+### Minor Changes
+
+- 4eaacbb: Restore `config` on `functions.deploy` input and output schemas now that Functions config variables are enabled across Neon projects, and describe `environment` as write-only secret variables.
+
+## 3.2.2
+
+### Patch Changes
+
+- Updated dependencies [bee0bd2]
+  - @neon/sdk@7.24.1
+  - @neon/effect@0.5.20
+
+## 3.2.1
+
+### Patch Changes
+
+- bee0bd2: Clarify current log query and discovery choices in tool descriptions, input descriptions, and README.
+
+## 3.2.0
+
+### Minor Changes
+
+- 02c4e8d: Pass `parent_lsn` or `parent_timestamp` to `branches.create` to recover data from a point within the parent's restore window. Omit both to branch from the latest data.
+
+## 3.1.0
+
+### Minor Changes
+
+- 52fcea3: Publish MCP names `get_organization_spending_limit`, `set_organization_spending_limit`, and `disable_organization_spending_limit`. Extend organization spending-limit tools with observed usage and asynchronous enforcement status. New limits default to suspension when rollout is available; omitted enforcement preserves existing limits, including notification-only settings. Explicit false creates notifications only. Add a disable tool using the atomic bodyless POST endpoint to preserve the current amount or null and emails, including concurrent changes or deletion. Disabling requires server support and uses the SDK's standard HTTP 423/429/503 retries without retrying ambiguous network failures or using a legacy fallback. Limits save successfully before current-invoice usage is observed, retaining the amount and enabled setting. Enabled limits awaiting an evaluable current-invoice usage observation have null usage and observation time with pending limit and enforcement status until evaluation; new notification-only limits have limit status off. Existing unexpired blocks stay reached while usage is unavailable. Increases and disables need no fresh observation and retain existing recovery behavior, including safe increases using the last observation to stay active or await recovery acknowledgement. Validate integer cents without precision loss and retain monitoring-delay and storage-charge guidance.
+- 77b736a: Add `postgres.roles.update` to switch a Postgres role between password and OIDC authentication, and refresh generated OpenAPI schemas and tool definitions.
+
+### Patch Changes
+
+- 52fcea3: Reduce MCP catalog size by omitting the protocol's default-false readOnlyHint from published annotations. Internal annotations, other advisory hints, and approval metadata are preserved.
+- 52fcea3: Reduce MCP output-schema size by publishing simple nullable arrays with a shared items schema. Accepted output values and returned data are unchanged.
+- 52fcea3: Keep spending-limit tool help within the MCP catalog budget by removing duplicated suspension defaults from the set-tool description. Input help and result notices retain the defaults, saved-mode preservation, and notifications-only guidance. Preserve unrelated organization help, including showing and storing one-time API keys.
+- 52fcea3: Publish `delete_organization_spending_limit` using the existing admin-only spending-limit delete tool. Delete removes the threshold, suspension, and notification emails; use `disable_organization_spending_limit` to retain the threshold and emails. Delete requires approval and is unavailable in read-only mode.
+- 52fcea3: Give generic Organization Admin guidance for organization permission denials across MCP tools. Reserve Organization Billing guidance for spending-limit denials.
+- Updated dependencies [77b736a]
+  - @neon/sdk@7.24.0
+  - @neon/effect@0.5.19
+
+## 3.0.0
+
+### Major Changes
+
+- c64f85c: `functions.deploy` omits `config` from its input and output schemas until Functions config variables reach GA, and describes `environment` as all environment variables. Projects with config variables enabled can still pass `config` through `@neon/sdk`'s `neon.functions.deploy`.
+
+## 2.23.1
+
+### Patch Changes
+
+- 3864db3: `queryTuning.complete` now applies `suggested_sql_statements` one at a time, in order, outside a transaction, so `CREATE INDEX CONCURRENTLY` works. When one of several statements fails, the rest are skipped and the error says how many were already applied.
+- Updated dependencies [7596337]
+  - @neon/sdk@7.23.1
+  - @neon/effect@0.5.18
+
+## 2.23.0
+
+### Minor Changes
+
+- c3f03ac: The `consumption.perProjectV2` and `consumption.perBranchV2` tools take a `group_by` input (`model`) that splits AI Gateway metrics per model, and their results carry each value's `model`. `functions.deploy` accepts the `python314` runtime, and project settings add `postgres_telemetry_enabled`. `registerNeonTools` from `@neon/tools/mcp` no longer publishes the ±`Number.MAX_SAFE_INTEGER` bounds Zod adds to integer inputs; the tools still validate them.
+
+### Patch Changes
+
+- Updated dependencies [e05a45a]
+- Updated dependencies [a494710]
+- Updated dependencies [4b3e668]
+- Updated dependencies [9149ca9]
+- Updated dependencies [c3f03ac]
+  - @neon/sdk@7.23.0
+  - @neon/effect@0.5.17
+
+## 2.22.1
+
+### Patch Changes
+
+- e3645e3: Regenerate schemas from the refreshed Neon OpenAPI spec; no tool input or output changed.
+- e7f48be: A SQL statement still running when the SQL-over-HTTP request stops waiting for a response (300 seconds by default in Node) now throws `NeonClientError` saying Neon stopped it and to run longer statements over a direct Postgres connection, instead of a network error.
+- 553e34e: When a mutation's wait for its operations times out, the error now names the project, branch, and compute, lists the operations still running, and says to wait for them to finish and check the current state before retrying.
+- Updated dependencies [e3645e3]
+- Updated dependencies [553e34e]
+  - @neon/sdk@7.22.0
+  - @neon/effect@0.5.16
+
+## 2.22.0
+
+### Minor Changes
+
+- 3d6015a: `functions.deploy` takes a `config` input for config variables whose values the API returns, and `environment` now sets only write-only secret variables. Its output adds `secrets` and `config`. The `source` input of `logs.query` and `logs.fieldValues` accepts `ai_gateway`.
+
+### Patch Changes
+
+- b993df1: `resources.search` searches at most 20 projects at a time. It used to request every project of an organization at once, up to 1,200 open connections, which failed with `EMFILE` or `ECONNRESET` for accounts with many projects and broke other requests in the same process.
+- Updated dependencies [3d6015a]
+  - @neon/sdk@7.21.0
+  - @neon/effect@0.5.15
+
+## 2.21.5
+
+### Patch Changes
+
+- b53e694: `docs.get` (`get_doc`) rejects a slug that contains a NUL character with "Invalid doc slug: NUL characters are not allowed", reported as the caller's mistake. It used to send the request, get a 400 from neon.com, and fail as a server error.
+- 6cc611d: Regenerate schemas from the refreshed Neon OpenAPI spec. `zUpdateNeonAuthWebhookConfigBody` in `@neon/tools/schemas` gains a description; no tool input or output changed.
+- Updated dependencies [6cc611d]
+  - @neon/sdk@7.20.0
+  - @neon/effect@0.5.14
+
+## 2.21.4
+
+### Patch Changes
+
+- 4aedb06: The `auth.users.create` tool description now says the created user has no password.
+- 4fa7372: `database.inspect` rethrows the driver's `NeonDbError` when the connecting role cannot log in, instead of reporting it as an `InspectDiagnosticError`.
+- f9fdf56: SQL tools return `date` and `timestamp` (without time zone) values, and arrays of them, as the text Postgres sends, such as `"2026-11-25"` and `"2026-11-25 10:00:00.123456"`. Before, they were ISO strings built in the host's time zone: `"2026-11-25T00:00:00.000Z"` on a UTC host and `"2026-11-25T08:00:00.000Z"` in America/Los_Angeles. `timestamptz` values are unchanged.
+- Updated dependencies [de832d2]
+  - @neon/sdk@7.19.1
+  - @neon/effect@0.5.13
+
+## 2.21.3
+
+### Patch Changes
+
+- Updated dependencies [6c4c05a]
+  - @neon/sdk@7.19.0
+  - @neon/effect@0.5.12
+
+## 2.21.2
+
+### Patch Changes
+
+- ba136dc: Without `role_name` or a pinned role, the SQL tools and `postgres.connectionString` now reject a `database_name` the Neon API does not list on the branch, such as Neon's reserved `postgres`, with a `NeonClientError` that names the branch's databases and how to retry, instead of a bare 404 `database not found`.
+- cae02f7: SQL tools now name the reason when the SQL endpoint sends no response (for example `ECONNRESET`) and keep the `fetch` failure as `cause`; `database.inspect` no longer reports this as an `InspectDiagnosticError`. `@neon/sdk` exports `describeTransportFailure`.
+- ab8865e: `database.inspect` `vacuum-stats` applies the Postgres 18 `autovacuum_vacuum_max_threshold` cap, so `expect_autovacuum` no longer reads `no` on Postgres 18 and 19 for large tables that autovacuum is about to process. `database.inspect` `subscriptions` adds a `kind` field (`table` or `sequence`), because Postgres 19 subscriptions also sync sequences. For a sequence, `lsn` is the publisher sequence's page LSN, not replication progress. On Postgres 14 through 17, `vacuum-stats` output is unchanged and `subscriptions` only gains the `kind` field.
+- Updated dependencies [8e50f04]
+- Updated dependencies [cae02f7]
+  - @neon/sdk@7.18.0
+  - @neon/effect@0.5.11
+
+## 2.21.1
+
+### Patch Changes
+
+- 9329f5b: When a mutation waits for its operations and one ends `failed`, `error`, or `cancelled`, the error now names the project the operation ran on, plus its branch and compute when it has them. It also says the change may be partly applied, and says to wait for the project's other operations to finish and check the current state before retrying.
+- 36b5952: SQL tools no longer fail when a result holds a `date`, `timestamp`, or `timestamptz` later than a JavaScript Date can hold (after September 13, 275760). Those values, and `infinity` and `-infinity` (previously `null`), now come back as the text Postgres returns.
+- Updated dependencies [9329f5b]
+  - @neon/sdk@7.17.1
+  - @neon/effect@0.5.10
+
+## 2.21.0
+
+### Minor Changes
+
+- 489e3be: `consumption.perBranchV2` and `consumption.perProjectV2` list the `ai_gateway_*_tokens` and Object Storage metrics, and the spending limit tools describe the value as a notification threshold. `@neon/tools/schemas` exports `zGetRegionVpcEndpointServicesPath` and `zGetRegionVpcEndpointServicesQuery`.
+
+### Patch Changes
+
+- Updated dependencies [489e3be]
+  - @neon/sdk@7.17.0
+  - @neon/effect@0.5.9
+
+## 2.20.1
+
+### Patch Changes
+
+- 28f6c28: `query_logs` now notes that Neon Auth records include the end user's IP address, user agent, and user ID, and asks agents not to echo them unless the user asks. `update_auth_logs_export` now says it is Managed Better Auth only and in beta, and says which enable errors to wait on and retry once.
+
+## 2.20.0
+
+### Minor Changes
+
+- 6222fd0: Add `api.search` (`search_api`), which finds Neon API endpoints and their fields, and `api.call` (`call_api`), which sends one request to any Neon API path. `api.call` is not read-only safe, is withheld under `secrets: "none"`, and refuses Neon Auth routes under `secrets: "setup"`.
+
+### Patch Changes
+
+- Updated dependencies [6222fd0]
+  - @neon/sdk@7.16.0
+  - @neon/effect@0.5.8
+
 ## 2.19.0
 
 ### Minor Changes

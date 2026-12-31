@@ -102,11 +102,12 @@ describe("X-Neon-Client-Info sent by the auth adapter", () => {
 		expect(isModernBetterAuth("1.7.6")).toBe(true);
 	});
 
-	test("declares better-auth as an exact or ~ specifier and reports its floor", () => {
+	test("declares better-auth as a ~ range and reports its floor", () => {
 		const pkg = readJson("../../package.json") as {
 			dependencies: Record<string, string>;
 		};
 		const specifier = pkg.dependencies["better-auth"] as string;
+		expect(specifier).toMatch(/^~\d+\.\d+\.\d+$/);
 		expect(specifier).toMatch(SUPPORTED_SPECIFIER);
 		expect(BETTER_AUTH_VERSION).toBe(specifier.replace(/^[~=]/, ""));
 	});
@@ -167,9 +168,9 @@ describe("X-Neon-Client-Info adapter field", () => {
 
 describe("floorOfRange", () => {
 	test.each([
-		["~1.7.12", "1.7.12"],
-		["=1.7.12", "1.7.12"],
-		["1.7.12", "1.7.12"],
+		["~1.7.16", "1.7.16"],
+		["=1.7.16", "1.7.16"],
+		["1.7.16", "1.7.16"],
 	])("%s -> %s", (range, floor) => {
 		expect(floorOfRange(range)).toBe(floor);
 	});
@@ -177,18 +178,18 @@ describe("floorOfRange", () => {
 	test.each([
 		"1.7",
 		"~1.7.x",
-		">=1.7.12",
-		"^1.7.12",
+		">=1.7.16",
+		"^1.7.16",
 		"^1.7",
-		">=1.7.12 <1.8",
-		"1.7.12 - 1.8.0",
-		"~1.7.12 || ~1.8.0",
+		">=1.7.16 <1.8",
+		"1.7.16 - 1.8.0",
+		"~1.7.16 || ~1.8.0",
 		"1.x",
 		"*",
-		"~~1.7.12",
-		"1.7.12-beta.1",
-		"1.7.12+build.5",
-		" 1.7.12",
+		"~~1.7.16",
+		"1.7.16-beta.1",
+		"1.7.16+build.5",
+		" 1.7.16",
 		"latest",
 		"",
 	])("throws for %j", (range) => {

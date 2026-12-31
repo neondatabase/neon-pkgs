@@ -25,8 +25,12 @@ describe("JSON-safe transport", () => {
 			branch_id: "branch-id",
 			slug: "demo",
 			zip: "UEsDBA==",
+			environment: '{"GREETING":"hello"}',
+			config: '{"LOG_LEVEL":"debug"}',
 		});
 
+		expect(uploaded?.get("environment")).toBe('{"GREETING":"hello"}');
+		expect(uploaded?.get("config")).toBe('{"LOG_LEVEL":"debug"}');
 		const zip = uploaded?.get("zip");
 		expect(zip).toBeInstanceOf(Blob);
 		if (!(zip instanceof Blob)) {

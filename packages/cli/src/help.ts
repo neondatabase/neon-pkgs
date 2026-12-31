@@ -1,7 +1,7 @@
 import chalk from "chalk";
 import cliui from "cliui";
 import type yargs from "yargs";
-
+import { REDACTED_INVALID_VALUE } from "./errors.js";
 import {
 	globalOptionsTrailer,
 	helpWidth,
@@ -249,6 +249,7 @@ const formatHelp = (help: string) => {
 			});
 		}
 		result.push(ui.toString());
+		if (lines[0]) result.push("");
 	}
 
 	return [...result, ...lines];
@@ -277,6 +278,7 @@ export const showHelp = async (argv: yargs.Argv) => {
  * reaches the caller.
  */
 export class UsageError extends Error {
+	readonly code = "INVALID_ARGUMENT";
 	readonly help: string;
 
 	constructor(message: string, help: string) {
@@ -316,8 +318,20 @@ export const failOnUsageError = (
 	if (typeof help !== "string") {
 		throw new Error("yargs usage.help() did not return a string");
 	}
-	throw new UsageError(msg ?? "Invalid usage", help);
+	throw new UsageError(redactRejectedChoices(msg ?? "Invalid usage"), help);
 };
+
+/**
+ * yargs answers a value outside `choices` with `Argument: <key>, Given: <values>, Choices:
+ * <choices>`, one line per flag, in English because `index.ts` pins `.locale("en")`. Each
+ * given value is JSON-quoted, which leaves U+2028/U+2029 unescaped, hence `[^\n]` over `.`;
+ * the match runs to the last `, Choices: ` so a value containing that text is still covered.
+ */
+const redactRejectedChoices = (msg: string): string =>
+	msg.replace(
+		/^(\s*Argument: [^,\n]+, Given: )[^\n]*(, Choices: )/gm,
+		`$1${REDACTED_INVALID_VALUE}$2`,
+	);
 
 type YargsInternals = {
 	getInternalMethods(): {
@@ -332,26 +346,34 @@ function assertYargsInternals(argv: object): asserts argv is YargsInternals {
 		typeof argv.getInternalMethods !== "function"
 	) {
 		throw new Error(
-			"yargs no longer exposes getInternalMethods(); update isBareParentCommand for the installed yargs",
+			"yargs no longer exposes getInternalMethods(); update matchedCommands for the installed yargs",
 		);
 	}
 }
 
 /**
+ * The command yargs matched, one name per level as typed: `["branches", "rm"]`. Positionals and
+ * words that match no command are not in it. `@types/yargs` doesn't declare the running
+ * command's context, so this reads yargs 17's internals.
+ */
+export const matchedCommands = (argv: yargs.Argv): string[] => {
+	assertYargsInternals(argv);
+	return argv.getInternalMethods().getContext().commands;
+};
+
+/**
  * True when the command yargs is running groups subcommands and none was given, at any
- * depth: `neon config add`, `neon snapshots schedule`. `@types/yargs` doesn't declare the
- * running command's context, so this reads yargs 17's internals.
+ * depth: `neon config add`, `neon snapshots schedule`.
  */
 export const isBareParentCommand = (
 	argv: yargs.Argv,
 	positionals: readonly (string | number)[],
 ) => {
+	const path = matchedCommands(argv);
 	assertYargsInternals(argv);
-	const internals = argv.getInternalMethods();
-	const path = internals.getContext().commands;
 	return (
 		path.length > 0 &&
 		positionals.length === path.length &&
-		internals.getCommandInstance().getCommands().length > 0
+		argv.getInternalMethods().getCommandInstance().getCommands().length > 0
 	);
 };

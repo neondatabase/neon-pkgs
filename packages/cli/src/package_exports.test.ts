@@ -82,6 +82,31 @@ describe("the published export map", () => {
  * shared code outside `_chunks`, where nothing blocks it.
  */
 describe("the built package", () => {
+	it("asks the agent to verify the session and get consent before setup", () => {
+		const html = readFileSync(join(distDir, "callback.html"), "utf8");
+		const prompt = /<textarea\b[^>]*>([^<]*)<\/textarea>/.exec(html)?.[1];
+		expect(prompt).toContain("neon me -o json");
+		expect(prompt).toContain("If it fails, stop and tell me");
+		expect(prompt).toContain("Don't run `neon login`");
+		expect(prompt).toContain("https://neon.com/prompts/agent-setup.md");
+		expect(prompt).toContain(
+			'follow only the "Install Neon skills and configure MCP" section',
+		);
+		expect(prompt).toContain("show me the command");
+		expect(prompt).toContain("global settings");
+		expect(prompt).toContain("which account and projects");
+		expect(prompt).toContain("write access");
+		expect(prompt).toContain("Wait for my confirmation");
+	});
+
+	it("embeds the sign-in page assets so the callback server can close immediately", () => {
+		const html = readFileSync(join(distDir, "callback.html"), "utf8");
+		expect(html).toContain("<style>");
+		expect(html).toContain("data:font/woff2;base64,");
+		expect(html).toContain("data:image/svg+xml;base64,");
+		expect(html).not.toMatch(/\.\/callback-assets\/|\.\/callback\.css/);
+	});
+
 	it("resolves the private internals at build time, never at runtime", () => {
 		// Anchored to the start of a line, because rolldown keeps JSDoc blocks and the internals
 		// document themselves with `import … from "@neon-internals/…"` examples. A comment naming
@@ -90,6 +115,15 @@ describe("the built package", () => {
 			/^\s*(?:import|export)\b[^'"`]*?from\s*["']@neon-internals\/|^\s*import\s*["']@neon-internals\/|\bimport\s*\(\s*["']@neon-internals\//m;
 		const leaking = emittedFiles().filter((path) =>
 			importsInternals.test(readFileSync(path, "utf8")),
+		);
+		expect(leaking).toEqual([]);
+	});
+
+	it("compiles @neon/verify in", () => {
+		const importsVerify =
+			/^\s*(?:import|export)\b[^'"`]*?from\s*["']@neon\/verify|\bimport\s*\(\s*["']@neon\/verify/m;
+		const leaking = emittedFiles().filter((path) =>
+			importsVerify.test(readFileSync(path, "utf8")),
 		);
 		expect(leaking).toEqual([]);
 	});
@@ -150,6 +184,36 @@ describe("the published manifests", () => {
 		expect(wsDependency).toBe(
 			isRecord(peerDependencies) ? peerDependencies.ws : undefined,
 		);
+	});
+
+	// npm installs a missing peer on its own, except with `--legacy-peer-deps`.
+	it("declares every peer that its dependencies require", () => {
+		const read = (path: string): Record<string, unknown> => {
+			const manifest: unknown = JSON.parse(
+				readFileSync(new URL(path, import.meta.url), "utf8"),
+			);
+			if (!isRecord(manifest))
+				throw new Error(`${path} is not an object.`);
+			return manifest;
+		};
+		const namesIn = (value: unknown) =>
+			isRecord(value) ? Object.keys(value) : [];
+		const declared = namesIn(read("../package.json").dependencies);
+		expect(declared).not.toEqual([]);
+
+		const missing = declared.flatMap((name) => {
+			const { peerDependencies, peerDependenciesMeta: meta } = read(
+				`../node_modules/${name}/package.json`,
+			);
+			const isOptional = (peer: string) =>
+				isRecord(meta) &&
+				isRecord(meta[peer]) &&
+				meta[peer].optional === true;
+			return namesIn(peerDependencies)
+				.filter((peer) => !isOptional(peer) && !declared.includes(peer))
+				.map((peer) => `${name} needs ${peer}`);
+		});
+		expect(missing).toEqual([]);
 	});
 
 	// Both packages that bundle the internals, checked here rather than one each, because the

@@ -2,8 +2,50 @@ import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { describe, expect, it } from "vitest";
-import { getCliAgent, getGithubEnvVars } from "./env";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	canPrompt,
+	getCliAgent,
+	getCliReferrer,
+	getGithubEnvVars,
+} from "./env";
+
+describe("getCliReferrer", () => {
+	it("normalizes a valid referrer flag value", () => {
+		expect(getCliReferrer("PGlite", {})).toBe("pglite");
+		expect(getCliReferrer("  pglite-docs  ", {})).toBe("pglite-docs");
+	});
+
+	it("falls back to NEON_REFERRER when the flag is omitted or empty", () => {
+		expect(getCliReferrer(undefined, { NEON_REFERRER: "pglite" })).toBe(
+			"pglite",
+		);
+		expect(getCliReferrer("", { NEON_REFERRER: "pglite" })).toBe("pglite");
+		expect(getCliReferrer("   ", { NEON_REFERRER: "pglite" })).toBe(
+			"pglite",
+		);
+	});
+
+	it("prefers the explicit flag over NEON_REFERRER", () => {
+		expect(getCliReferrer("pglite", { NEON_REFERRER: "other" })).toBe(
+			"pglite",
+		);
+		expect(
+			getCliReferrer("invalid value", { NEON_REFERRER: "pglite" }),
+		).toBeUndefined();
+	});
+
+	it("drops invalid values, URLs, and credential-shaped strings", () => {
+		expect(getCliReferrer("", {})).toBeUndefined();
+		expect(getCliReferrer("pglite docs", {})).toBeUndefined();
+		expect(
+			getCliReferrer("https://example.com/?utm=pglite", {}),
+		).toBeUndefined();
+		expect(getCliReferrer("napi_0123456789abcdef", {})).toBeUndefined();
+		expect(getCliReferrer("nak_live_0123456789abcdef", {})).toBeUndefined();
+		expect(getCliReferrer(`${"npg_"}example123`, {})).toBeUndefined();
+	});
+});
 
 describe("getCliAgent", () => {
 	it("attributes a Claude Code child session", () => {
@@ -171,6 +213,44 @@ describe("getCliAgent", () => {
 				CODEX_THREAD_ID: "thread-123",
 			}),
 		).toBeUndefined();
+	});
+});
+
+describe("canPrompt", () => {
+	const originalStdinTTY = process.stdin.isTTY;
+	const originalStdoutTTY = process.stdout.isTTY;
+	const originalCi = process.env.CI;
+
+	afterEach(() => {
+		process.stdin.isTTY = originalStdinTTY;
+		process.stdout.isTTY = originalStdoutTTY;
+		if (originalCi === undefined) {
+			delete process.env.CI;
+		} else {
+			process.env.CI = originalCi;
+		}
+	});
+
+	it("requires both stdio streams to be a TTY, CI unset, and non-structured output", () => {
+		delete process.env.CI;
+		process.stdin.isTTY = true;
+		process.stdout.isTTY = true;
+
+		expect(canPrompt()).toBe(true);
+		expect(canPrompt({ output: "table" })).toBe(true);
+		expect(canPrompt({ output: "json" })).toBe(false);
+		expect(canPrompt({ output: "yaml" })).toBe(false);
+
+		process.stdin.isTTY = false;
+		expect(canPrompt({ output: "table" })).toBe(false);
+
+		process.stdin.isTTY = true;
+		process.stdout.isTTY = false;
+		expect(canPrompt({ output: "table" })).toBe(false);
+
+		process.stdout.isTTY = true;
+		process.env.CI = "true";
+		expect(canPrompt({ output: "table" })).toBe(false);
 	});
 });
 

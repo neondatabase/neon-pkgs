@@ -40,6 +40,7 @@ import type {
 	DurationString,
 	DurationUnit,
 	EnableDataApiInput,
+	EnvFilesFn,
 	ExperimentalInput,
 	FunctionArchiveEntry,
 	FunctionBundle,
@@ -78,7 +79,9 @@ import type {
 	PreviewInput,
 	PreviewTuning,
 	PushResult,
+	RealtimeAllowedOriginsFn,
 	RealtimeConfig,
+	RealtimeConfigInput,
 	RealtimeInput,
 	RemotePreviewState,
 	RemoteServiceState,
@@ -126,6 +129,7 @@ describe("config type-export surface", () => {
 		expectTypeOf<DataApiSettings>().not.toBeAny();
 		expectTypeOf<DurationString>().not.toBeAny();
 		expectTypeOf<DurationUnit>().not.toBeAny();
+		expectTypeOf<EnvFilesFn>().not.toBeAny();
 		expectTypeOf<FunctionDef>().not.toBeAny();
 		expectTypeOf<FunctionArchiveEntry>().not.toBeAny();
 		expectTypeOf<FunctionBundle>().not.toBeAny();
@@ -139,7 +143,9 @@ describe("config type-export surface", () => {
 		expectTypeOf<PreviewInput>().not.toBeAny();
 		expectTypeOf<PreviewTuning>().not.toBeAny();
 		expectTypeOf<PushResult>().not.toBeAny();
+		expectTypeOf<RealtimeAllowedOriginsFn>().not.toBeAny();
 		expectTypeOf<RealtimeConfig>().not.toBeAny();
+		expectTypeOf<RealtimeConfigInput>().not.toBeAny();
 		expectTypeOf<RealtimeInput>().not.toBeAny();
 		expectTypeOf<ResolvedBranchConfig>().not.toBeAny();
 		expectTypeOf<ResolvedBucketConfig>().not.toBeAny();

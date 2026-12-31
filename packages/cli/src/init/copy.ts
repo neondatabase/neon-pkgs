@@ -1,3 +1,4 @@
+import { formatWait } from "../auth_context.js";
 import {
 	pluginsCommandProblemText,
 	type UnusablePluginsCommand,
@@ -6,6 +7,14 @@ import { getCliName } from "../utils/cli_name.js";
 
 export const INIT_SUBTITLE =
 	"Set up coding agents and this directory for Neon.";
+
+export const APP_MESSAGE = "This directory is empty. What do you want to do?";
+export const APP_CREATE_TITLE = "Create a full-stack app";
+export const APP_CREATE_DESCRIPTION =
+	"Copy a starter app into this directory, then install it and link a project.";
+export const APP_SKIP_TITLE = "Only set up Neon here";
+export const APP_SKIP_DESCRIPTION =
+	"Set up coding agents, link a project, and add neon.ts, without app files.";
 
 export const MODE_MESSAGE = "How would you like to set up Neon?";
 export const MODE_RECOMMENDED_TITLE = "Recommended setup";
@@ -107,8 +116,11 @@ export const NO_AGENT_SETUP_CONFLICT =
 export const INIT_NEEDS_YES =
 	"No interactive terminal. Re-run with -y to set up this directory with Recommended defaults: `neon init -y`. To pick each step instead, run `neon init` in a terminal, or see `neon init --help` for the flag that sets each step.";
 
-export const NON_TTY_LINK_NEEDS_AUTH =
-	"No interactive terminal. Sign in with `neon login`, then re-run, or pass --claimable.";
+export const nonTtyLinkNeedsAuth = (guidance: string): string =>
+	`No interactive terminal. Authenticate, then re-run, or pass --claimable.\n${guidance}`;
+
+export const expiredSessionWarning = (profile: string): string =>
+	`The stored Neon session for profile "${profile}" has expired and cannot be refreshed.`;
 
 export const MCP_OAUTH_FALLBACK =
 	"This CLI credential cannot mint an API key for the Neon MCP server. Configuring it with OAuth instead.";
@@ -163,65 +175,74 @@ export const PROGRESS = {
 	env: "Pulling Neon environment variables...",
 } as const;
 
-const saveKeyNext = (saveKey: string): string[] => [
-	"",
-	"No browser on this machine? Save an API key you already have instead of signing in:",
-	saveKey,
-];
-
-/** `deferred` carries the account and credential flags init was given. */
-export const unattendedUnauthedNext = (
-	saveKey: string,
-	deferred?: {
-		login: string;
-		link: string;
-	},
-	/** `claim create` refuses a directory that pins a project or an organization. */
-	claimable = true,
-): string[] => {
-	const cli = getCliName();
-	if (deferred !== undefined) {
+/**
+ * `guidance` is `signInGuidance` for this environment without Claimable Neon, which init
+ * offers in its own block. `deferred` is true when init was given link flags, so `link`
+ * carries them.
+ */
+export const unattendedUnauthedNext = (input: {
+	guidance: string;
+	link: string;
+	deferred: boolean;
+	/** The `claim create` command to offer; omitted leaves Claimable Neon out. */
+	claimCreate?: string;
+}): string[] => {
+	const signIn = input.guidance.split("\n");
+	const claimable =
+		input.claimCreate !== undefined
+			? [
+					"",
+					"Or create a claimable project without an account. It expires in 72 hours unless claimed.",
+					input.claimCreate,
+				]
+			: [];
+	if (input.deferred) {
 		return [
-			"Link the project once the CLI is authenticated.",
-			deferred.login,
-			deferred.link,
-			...saveKeyNext(saveKey),
+			"Authenticate the CLI, then link the project.",
+			...signIn,
+			input.link,
+			...claimable,
 		];
 	}
 	return [
 		"Link a project with a Neon account and an authenticated CLI.",
 		"Sign up: https://neon.com/signup",
-		`${cli} login`,
-		`${cli} link`,
-		...saveKeyNext(saveKey),
-		...(claimable
-			? [
-					"",
-					"Or create a claimable project without an account. It expires in 72 hours unless claimed.",
-					`${cli} claim create`,
-				]
-			: []),
+		...signIn,
+		"Then link a project:",
+		input.link,
+		...claimable,
 	];
 };
+
+export const signInStoppedNext = (
+	stopped: "timed-out" | "failed",
+	seconds: number,
+): string =>
+	stopped === "timed-out"
+		? `The browser sign-in was not approved within ${formatWait(seconds)}. Authenticate another way, or sign in again when the user can approve it.`
+		: "The browser sign-in failed. Authenticate another way, or sign in again.";
 
 export const PROJECT_PINNED_OFFLINE = "linked, not verified";
 
 export const offlinePinNext = (input: {
-	login: string;
+	guidance: string;
 	envPull?: string;
-	saveKey: string;
 }): string[] => [
-	"The link was written without contacting Neon. Sign in to use it:",
-	input.login,
+	"The link was written without contacting Neon. Authenticate to use it:",
+	...input.guidance.split("\n"),
 	...(input.envPull !== undefined
 		? ["Then pull the branch's environment variables:", input.envPull]
 		: []),
-	...saveKeyNext(input.saveKey),
 ];
 
 export const skippedLinkNext = (): string[] => [
 	"To connect this directory to a Neon project:",
 	`${getCliName()} link`,
+];
+
+export const createAppNext = (command: string): string[] => [
+	"To add a full-stack app to this directory:",
+	command,
 ];
 
 export const newConfigNext = (input: {
@@ -281,10 +302,12 @@ export const installFailedNext = (
 	command: string,
 	envPull: boolean,
 	reason: string,
+	hint?: string,
 ): { heading: string; body: string; next: string[] } => ({
 	heading: HEADING_FAILED,
 	body: reason,
 	next: [
+		...(hint ? [hint] : []),
 		"Install the dependencies, then run neon init again:",
 		command,
 		...(envPull
@@ -325,17 +348,46 @@ const TOOLING_FAILED: Record<"plugins" | "skills" | "mcp", string> = {
 	mcp: "The Neon MCP server was not configured. Retry with:",
 };
 
+// GIT_NOT_FOUND also covers a git on PATH that fails to run, such as the macOS Command Line Tools shim.
+const TOOLING_FAILED_GIT: Record<"plugins" | "skills", string> = {
+	plugins:
+		"The Neon plugin was not installed because Git is missing or does not run. Set up Git, then retry with:",
+	skills: "Neon skills were not installed because Git is missing or does not run. Set up Git, then retry with:",
+};
+
+/** `mcpWithoutGit` is a `neon mcp` command for the agents whose plugin needed Git. */
 export const toolingFailedNext = (
 	failures: readonly {
 		kind: "plugins" | "skills" | "mcp";
 		command: string;
+		needsGit: boolean;
 	}[],
-): string[] =>
-	failures.flatMap((failure, index) => [
+	mcpWithoutGit?: string,
+): string[] => [
+	...failures.flatMap((failure, index) => [
 		...(index > 0 ? [""] : []),
-		TOOLING_FAILED[failure.kind],
+		failure.needsGit && failure.kind !== "mcp"
+			? TOOLING_FAILED_GIT[failure.kind]
+			: TOOLING_FAILED[failure.kind],
 		failure.command,
-	]);
+	]),
+	...(mcpWithoutGit === undefined
+		? []
+		: [
+				"",
+				"Without Git, configure only the Neon MCP server:",
+				mcpWithoutGit,
+			]),
+];
+
+export const skillsNeedNodeNext = (input: {
+	required: string;
+	found: string;
+	command: string;
+}): string[] => [
+	`Neon skills need Node.js ${input.required} or newer, and this is Node.js ${input.found.replace(/^v/, "")}. Upgrade Node.js, then install them:`,
+	input.command,
+];
 
 export const mcpAfterLinkNext = (mcp: string): string[] => [
 	"Then configure the Neon MCP server for that project:",

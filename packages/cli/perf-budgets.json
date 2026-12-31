@@ -1,7 +1,7 @@
 {
 	"scenarios": {
 		"--help": {
-			"modules": 375,
+			"modules": 340,
 			"requests": {},
 			"inventory": {
 				"@lukeed/uuid": 1,
@@ -87,7 +87,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -99,7 +99,7 @@
 			}
 		},
 		"--version": {
-			"modules": 375,
+			"modules": 340,
 			"requests": {},
 			"inventory": {
 				"@lukeed/uuid": 1,
@@ -185,7 +185,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -197,7 +197,7 @@
 			}
 		},
 		"api /projects/test": {
-			"modules": 451,
+			"modules": 415,
 			"requests": {
 				"GET /projects/test": 1
 			},
@@ -269,7 +269,6 @@
 				"dist/utils/help_text.js": 1,
 				"dist/utils/json_file.js": 1,
 				"dist/utils/middlewares.js": 1,
-				"dist/utils/openapi.js": 1,
 				"dist/utils/package_manager.js": 1,
 				"dist/utils/repeated_flags.js": 1,
 				"dist/utils/staging.js": 1,
@@ -289,7 +288,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -302,7 +301,7 @@
 			}
 		},
 		"branches delete test_branch --project-id test": {
-			"modules": 459,
+			"modules": 424,
 			"requests": {
 				"DELETE /projects/test/branches/br-sunny-branch-123456": 1,
 				"GET /projects/test/branches": 1
@@ -403,7 +402,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -416,7 +415,7 @@
 			}
 		},
 		"branches get test_branch --project-id test": {
-			"modules": 459,
+			"modules": 424,
 			"requests": {
 				"GET /projects/test/branches": 1
 			},
@@ -516,7 +515,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -529,7 +528,7 @@
 			}
 		},
 		"branches list --project-id test": {
-			"modules": 459,
+			"modules": 424,
 			"requests": {
 				"GET /projects/test/branches": 1
 			},
@@ -629,7 +628,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -642,7 +641,7 @@
 			}
 		},
 		"branches reset test_branch --parent --project-id test": {
-			"modules": 459,
+			"modules": 424,
 			"requests": {
 				"GET /projects/test/branches": 1,
 				"POST /projects/test/branches/br-sunny-branch-123456/restore": 1
@@ -743,7 +742,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -756,7 +755,7 @@
 			}
 		},
 		"branches restore test_branch ^parent --project-id test": {
-			"modules": 459,
+			"modules": 424,
 			"requests": {
 				"GET /projects/test/branches": 1,
 				"POST /projects/test/branches/br-sunny-branch-123456/restore": 1
@@ -857,7 +856,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -870,7 +869,7 @@
 			}
 		},
 		"connection-string br-sunny-branch-123456 --project-id test --database-name test_db": {
-			"modules": 456,
+			"modules": 421,
 			"requests": {
 				"GET /projects/test/branches/br-sunny-branch-123456/databases": 1,
 				"GET /projects/test/branches/br-sunny-branch-123456/endpoints": 1,
@@ -970,7 +969,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -983,7 +982,7 @@
 			}
 		},
 		"connection-string test_branch --project-id test --database-name test_db": {
-			"modules": 456,
+			"modules": 421,
 			"requests": {
 				"GET /projects/test/branches": 1,
 				"GET /projects/test/branches/br-sunny-branch-123456/databases": 1,
@@ -1084,7 +1083,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -1097,7 +1096,7 @@
 			}
 		},
 		"databases list --project-id test": {
-			"modules": 452,
+			"modules": 417,
 			"requests": {
 				"GET /projects/test/branches": 1,
 				"GET /projects/test/branches/br-main-branch-123456/databases": 1
@@ -1191,7 +1190,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -1204,7 +1203,7 @@
 			}
 		},
 		"databases list --project-id test --branch br-sunny-branch-123456": {
-			"modules": 452,
+			"modules": 417,
 			"requests": {
 				"GET /projects/test/branches/br-sunny-branch-123456/databases": 1
 			},
@@ -1297,7 +1296,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -1310,7 +1309,7 @@
 			}
 		},
 		"me": {
-			"modules": 450,
+			"modules": 415,
 			"requests": {
 				"GET /users/me": 1
 			},
@@ -1401,7 +1400,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -1414,7 +1413,7 @@
 			}
 		},
 		"orgs list": {
-			"modules": 451,
+			"modules": 416,
 			"requests": {
 				"GET /users/me/organizations": 1
 			},
@@ -1506,7 +1505,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -1519,7 +1518,7 @@
 			}
 		},
 		"projects get test": {
-			"modules": 453,
+			"modules": 418,
 			"requests": {
 				"GET /projects/test": 1
 			},
@@ -1613,7 +1612,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -1626,7 +1625,7 @@
 			}
 		},
 		"projects list": {
-			"modules": 453,
+			"modules": 418,
 			"requests": {
 				"GET /projects": 1,
 				"GET /projects/shared": 1
@@ -1721,7 +1720,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -1734,7 +1733,7 @@
 			}
 		},
 		"projects list --help": {
-			"modules": 453,
+			"modules": 418,
 			"requests": {},
 			"inventory": {
 				"@lukeed/uuid": 1,
@@ -1826,7 +1825,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -1839,7 +1838,7 @@
 			}
 		},
 		"projects not-a-command": {
-			"modules": 453,
+			"modules": 418,
 			"requests": {},
 			"inventory": {
 				"@lukeed/uuid": 1,
@@ -1931,7 +1930,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -1944,7 +1943,7 @@
 			}
 		},
 		"roles list --project-id test": {
-			"modules": 452,
+			"modules": 417,
 			"requests": {
 				"GET /projects/test/branches": 1,
 				"GET /projects/test/branches/br-main-branch-123456/roles": 1
@@ -2038,7 +2037,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,
@@ -2051,7 +2050,7 @@
 			}
 		},
 		"roles list --project-id test --branch br-sunny-branch-123456": {
-			"modules": 452,
+			"modules": 417,
 			"requests": {
 				"GET /projects/test/branches/br-sunny-branch-123456/roles": 1
 			},
@@ -2144,7 +2143,7 @@
 				"openid-client": 1,
 				"prompts": 33,
 				"run-applescript": 1,
-				"semver": 45,
+				"semver": 10,
 				"sisteransi": 1,
 				"tslib": 1,
 				"undici": 110,

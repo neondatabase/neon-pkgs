@@ -1,0 +1,10 @@
+{
+	"id": "digest",
+	"title": "Digest",
+	"description": "Router layout whose send operation ships a neon.ts.",
+	"layout": "router",
+	"operations": [
+		{ "id": "send", "title": "Send", "description": "Send the digest.", "source": "functions/send.ts", "route": "/send", "recommended": true },
+		{ "id": "status", "title": "Status", "description": "Digest status.", "source": "functions/status.ts", "recommended": true }
+	]
+}

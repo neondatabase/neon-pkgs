@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
-import { redactCredentialTokenIds, trackEvent } from "../analytics.js";
+import { redactErrorText, trackEvent } from "../analytics.js";
 import { codeFromBody, isNeonApiError } from "../api.js";
 import { AuthRefreshError } from "../auth.js";
 import {
 	DetailedError,
 	type ErrorCode,
+	errorCodeOf,
 	isNetworkError,
-	matchErrorCode,
 } from "../errors.js";
 import type { AgentType } from "../mcp/agents.js";
 import type { NeonService } from "../neon_services.js";
@@ -34,6 +34,8 @@ export type InitFunnelLink =
 export type InitFunnelConfig = "created" | "seeded" | "existing" | "skipped";
 
 export type InitFunnelOutcome = "success" | "pending" | "error" | "aborted";
+
+export type InitFunnelToolingKind = "plugins" | "skills" | "mcp";
 
 /** `setup` is everything after `cli_init_start` and before the first install or link. */
 export type InitFunnelErrorStep =
@@ -64,11 +66,16 @@ export type InitFunnelEnd = {
 	mode: InitMode | null;
 	agent_setup: InitFunnelAgentSetup | null;
 	agents_installed: AgentType[];
+	/** Install steps that completed. `agent_setup` is the plan; `mixed` does not say whether skills, MCP, or both ran. */
+	tooling_installed: InitFunnelToolingKind[];
 	link: InitFunnelLink | null;
 	config: InitFunnelConfig | null;
 	services: NeonService[] | null;
 	outcome: InitFunnelOutcome;
-	/** The failure `neon init` exited with, which `CLI Error` reports too; else the first recorded. */
+	/**
+	 * The failure `neon init` exited with, which `CLI Error` reports too; else the first recorded.
+	 * A `pending` run can carry `skills`: default agent setup skipped skills on a Node.js too old for the skills CLI.
+	 */
 	error_step: InitFunnelErrorStep | null;
 	error_code: ErrorCode | null;
 	error_message: string | null;
@@ -194,12 +201,12 @@ export const initErrorCode = (error: unknown): ErrorCode => {
 		}
 		return "API_ERROR";
 	}
-	return matchErrorCode(error instanceof Error ? error.message : undefined);
+	return error instanceof Error ? errorCodeOf(error) : "UNKNOWN_ERROR";
 };
 
 export const initErrorMessage = (error: unknown): string => {
 	const raw = error instanceof Error ? error.message : String(error);
-	return redactCredentialTokenIds(stripVTControlCharacters(raw)).slice(
+	return redactErrorText(stripVTControlCharacters(raw)).slice(
 		0,
 		ERROR_MESSAGE_LIMIT,
 	);
@@ -210,6 +217,7 @@ export const initEndProperties = (input: {
 	mode: InitMode | null;
 	agentSetup: InitFunnelAgentSetup | null;
 	agentsInstalled: AgentType[];
+	toolingInstalled: InitFunnelToolingKind[];
 	link: InitFunnelLink | null;
 	config: InitFunnelConfig | null;
 	services: NeonService[] | null;
@@ -226,6 +234,7 @@ export const initEndProperties = (input: {
 		mode: input.mode,
 		agent_setup: input.agentSetup,
 		agents_installed: input.agentsInstalled,
+		tooling_installed: input.toolingInstalled,
 		link: input.link,
 		config: input.config,
 		services: input.services,
@@ -256,6 +265,7 @@ export type InitFunnelState = {
 	mode: InitMode | null;
 	agentSetup: InitFunnelAgentSetup | null;
 	agentsInstalled: AgentType[];
+	toolingInstalled: InitFunnelToolingKind[];
 	link: InitFunnelLink | null;
 	config: InitFunnelConfig | null;
 	services: NeonService[] | null;
@@ -271,6 +281,7 @@ export const createInitFunnel = (
 	mode: null,
 	agentSetup: null,
 	agentsInstalled: [],
+	toolingInstalled: [],
 	link: null,
 	config: null,
 	services: null,
@@ -315,6 +326,7 @@ export const finishInitFunnel = (
 			mode: state.mode,
 			agentSetup: state.agentSetup,
 			agentsInstalled: state.agentsInstalled,
+			toolingInstalled: state.toolingInstalled,
 			link: state.link,
 			config: state.config,
 			services: state.services,

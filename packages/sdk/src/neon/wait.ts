@@ -50,8 +50,15 @@ function readinessEnded(
 		);
 	}
 	if (source === "timeout") {
+		const targets = [...new Set(outstanding.map(operationTarget))].join(
+			"; ",
+		);
+		const running = outstanding
+			.map((op) => `${op.id} (${op.action})`)
+			.join(", ");
 		return new NeonWaitTimeoutError(
-			`Timed out after ${timeoutMs}ms waiting for ${outstanding.length} operation(s) to finish.`,
+			`Timed out after ${timeoutMs}ms waiting for ${outstanding.length} operation(s) on ${targets} to finish: ${running}. ` +
+				"Neon accepted the request and these operations are still running, so the change is not complete yet. Wait for them to finish, then check the current state of these resources before retrying.",
 			{ timeoutMs, operations: outstanding },
 		);
 	}
@@ -68,6 +75,7 @@ function readinessEnded(
  * it, so a request that hangs cannot outlast the budget, and the budget is re-examined
  * after every operation rather than once per round — a round polls each pending operation
  * in turn, so checking only at the top let a long round overrun the timeout arbitrarily.
+ * Each poll is retried under `retries` within that same deadline.
  *
  * Composable: usable directly with operations obtained from the raw layer.
  */
@@ -160,6 +168,7 @@ export async function waitForOperations(
 interface PolledRead<T> {
 	data?: T | undefined;
 	error?: unknown;
+	request?: Request | undefined;
 	response?: Response | undefined;
 }
 
@@ -169,12 +178,14 @@ interface PolledRead<T> {
  * flag instead of returning operations. A timeout carries no operations to resume from.
  *
  * The first read is immediate and later reads are `pollIntervalMs` apart, so a budget
- * shorter than one interval still observes the state once.
+ * shorter than one interval still observes the state once. Each read is retried under
+ * `retries` within the same budget.
  */
 export async function pollUntil<T>(
 	read: (signal: AbortSignal | undefined) => Promise<PolledRead<T>>,
 	settled: (data: T) => boolean,
 	what: string,
+	retries: number,
 	options: WaitForOptions = {},
 ): Promise<NeonResult<T>> {
 	const pollIntervalMs = options.pollIntervalMs ?? 1000;
@@ -199,7 +210,7 @@ export async function pollUntil<T>(
 	try {
 		while (deadline.source() === undefined) {
 			const polled = await runBounded(deadline, () =>
-				read(deadline.signal),
+				withRetries(() => read(deadline.signal), retries, deadline),
 			);
 			const stopped = ended();
 			if (stopped) return err(stopped);
@@ -229,10 +240,21 @@ export async function pollUntil<T>(
 	}
 }
 
+function operationTarget(op: Operation): string {
+	return [
+		`project ${op.project_id}`,
+		op.branch_id ? `branch ${op.branch_id}` : undefined,
+		op.endpoint_id ? `compute ${op.endpoint_id}` : undefined,
+	]
+		.filter((part) => part !== undefined)
+		.join(", ");
+}
+
 function operationFailed(op: Operation): NeonOperationError {
 	const detail = op.error ? `: ${op.error}` : "";
 	return new NeonOperationError(
-		`Operation ${op.id} (${op.action}) ended with status "${op.status}"${detail}.`,
+		`Operation ${op.id} (${op.action}) on ${operationTarget(op)} ended with status "${op.status}"${detail}. ` +
+			"Neon accepted the request, so part of the change may already be applied. Wait for the project's other operations to finish, then check the current state of these resources before retrying.",
 		{ operationId: op.id, status: op.status },
 	);
 }

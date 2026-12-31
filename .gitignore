@@ -6,3 +6,6 @@ coverage
 .env.*
 !.env.example
 CLAUDE.md
+
+# @tanstack/oracles gap check working folders
+.oracle-gaps-*/

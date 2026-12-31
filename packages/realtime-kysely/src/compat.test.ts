@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
+import { createRealtime, type SealedSubset } from "@neon/realtime/server";
 import {
 	Kysely as Kysely029,
 	PostgresDialect as PostgresDialect029,
 	type PostgresPool as PostgresPool029,
 } from "kysely-0-29";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { kyselyAdapter } from "./index.js";
 
 interface Database {
@@ -36,7 +37,7 @@ describe("Kysely Realtime compatibility boundary", () => {
 		expect(upperVersion).toBe("0.29.6");
 	});
 
-	it("accepts a select builder from Kysely 0.29", () => {
+	it("accepts parent and subset builders from Kysely 0.29", async () => {
 		const pool: PostgresPool029 = {
 			options: {},
 			async connect() {
@@ -56,6 +57,25 @@ describe("Kysely Realtime compatibility boundary", () => {
 			sql: 'select "id", "body" from "messages" where "id" = $1',
 			parameters: [{ typeOid: 0, value: "7" }],
 		});
+		const realtime = createRealtime({
+			secret: "nrt_live_1BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+			db: "app",
+			adapter: kyselyAdapter(),
+		});
+		const parent = realtime.query(query);
+		const subset = await parent.sealSubset((subsetQuery) =>
+			subsetQuery.where("id", ">", 7).limit(50),
+		);
+		expectTypeOf(subset).toEqualTypeOf<
+			SealedSubset<{ id: number; body: string }>
+		>();
+		const concrete = db
+			.selectFrom(parent.source)
+			.selectAll()
+			.where("body", "=", "hello");
+		await expect(parent.sealSubset(concrete)).resolves.toHaveProperty(
+			"capability",
+		);
 	});
 });
 

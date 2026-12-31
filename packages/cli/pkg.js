@@ -7,9 +7,26 @@ import { nodeResolve } from '@rollup/plugin-node-resolve';
 import commonjs from '@rollup/plugin-commonjs';
 import json from '@rollup/plugin-json';
 
+// jiti's default entry loads its Babel transform with a relative require that
+// breaks once Rollup inlines jiti; `jiti/static` imports it statically instead.
+const jitiStatic = {
+  name: 'jiti-static',
+  async resolveId(source, importer) {
+    if (source !== 'jiti') return null;
+    const resolved = await this.resolve('jiti/static', importer, {
+      skipSelf: true,
+    });
+    if (!resolved) {
+      throw new Error(`Cannot resolve jiti/static from ${importer}`);
+    }
+    return resolved;
+  },
+};
+
 const bundle = await rollup({
   input: 'dist/cli.js',
   plugins: [
+    jitiStatic,
     nodeResolve({
       exportConditions: ['node'],
     }),
@@ -43,6 +60,9 @@ pkgJson.pkg.assets.forEach((asset) => {
 
 writeFileSync('bundle/package.json', JSON.stringify(pkgJson, null, 2));
 
+const extraArgs = process.argv.slice(2);
+if (extraArgs[0] === '--') extraArgs.shift();
+
 await exec([
   'bundle',
   '--out-path',
@@ -51,4 +71,12 @@ await exec([
   'brotli',
   '--options',
   'no-warnings',
+  // pkg runs bytecode without a dynamic import() handler, and loading neon.ts
+  // or neon.mjs import()s modules from the user's project. Without
+  // --public-packages, pkg keeps only bytecode for dependencies whose license
+  // it doesn't recognize, which --no-bytecode refuses to build.
+  '--no-bytecode',
+  '--public-packages',
+  '*',
+  ...extraArgs,
 ]);

@@ -17,12 +17,57 @@ export interface PreparedLiveQuery {
 /** Bounded query-builder family recorded in encrypted capabilities. */
 export type RealtimeAdapterSource = "drizzle" | "kysely" | "custom";
 
+/** Native ORM construction context for a subset SELECT over the parent output. */
+export interface RealtimeSubsetContext<
+	Source = unknown,
+	Query = unknown,
+	Fields = unknown,
+> {
+	readonly source: Source;
+	readonly fields: Fields;
+	/** Return a fresh SELECT builder for each subset callback. */
+	createQuery(): Query;
+}
+
+/**
+ * Adapter type family that derives a subset context from a concrete parent.
+ * Adapter authors specialize `context` using `this["parent"]` so selected
+ * columns and their native ORM value types survive through a query handle.
+ */
+export interface RealtimeSubsetTypes {
+	readonly parent: unknown;
+	readonly context: RealtimeSubsetContext;
+}
+
+/** Apply an adapter's subset type family to one concrete parent query. */
+export type RealtimeSubsetContextFor<
+	Types extends RealtimeSubsetTypes,
+	Parent,
+> = (Types & { readonly parent: Parent })["context"];
+
+/** Optional native subset construction, independent of query preparation. */
+export interface RealtimeSubsetFactory<
+	Query,
+	Types extends RealtimeSubsetTypes,
+> {
+	/** @internal Type-only family marker; adapters do not need a runtime value. */
+	readonly types?: Types;
+	create<Parent extends Query>(
+		parent: Parent,
+	): RealtimeSubsetContextFor<Types, Parent>;
+}
+
 /**
  * Converts an ORM-native query into the prepared live-query representation.
  *
  * @typeParam Query - Query object accepted by the adapter.
  */
-export interface RealtimeAdapter<Query> {
+export interface RealtimeAdapter<
+	Query,
+	Types extends RealtimeSubsetTypes = RealtimeSubsetTypes,
+> {
+	/** Native parent sources and subset callback builders, when supported. */
+	readonly subsets?: RealtimeSubsetFactory<Query, Types>;
 	/**
 	 * Query-builder family used for aggregate Realtime usage metrics. Official
 	 * adapters set this automatically; custom adapters may omit it.
