@@ -60,10 +60,13 @@ describe("link result", () => {
 
 		await expect(
 			runLink({ ...props(apiHost, ctx), projectId: "test" }),
-		).resolves.toEqual({ created: false });
+		).resolves.toEqual({ created: false, isDefaultBranch: true });
 		await expect(
 			runLink({ ...props(apiHost, ctx), branch: "main" }),
-		).resolves.toEqual({ created: false });
+		).resolves.toEqual({ created: false, isDefaultBranch: true });
+		await expect(
+			runLink({ ...props(apiHost, ctx), branch: "test_branch" }),
+		).resolves.toEqual({ created: false, isDefaultBranch: false });
 	});
 
 	test("a created project reports created: true", async ({
@@ -80,7 +83,7 @@ describe("link result", () => {
 				projectName: "test_project",
 				regionId: "aws-us-east-2",
 			}),
-		).resolves.toEqual({ created: true });
+		).resolves.toEqual({ created: true, isDefaultBranch: true });
 	});
 
 	test("an existing project picked interactively reports created: false", async ({
@@ -107,7 +110,7 @@ describe("link result", () => {
 					yes: false,
 					orgId: "org-2",
 				}),
-			).resolves.toEqual({ created: false });
+			).resolves.toEqual({ created: false, isDefaultBranch: true });
 			expect(pickBranchInteractively).toHaveBeenCalled();
 		} finally {
 			process.stdin.isTTY = stdinIsTTY;

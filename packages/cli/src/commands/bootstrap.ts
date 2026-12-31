@@ -790,6 +790,7 @@ const executePostScaffold = async (
 	gitFailed: boolean;
 	git: boolean;
 	linked: boolean;
+	onDefaultBranch: boolean;
 	skippedLinkForDeps: boolean;
 	agentSetup: InitAgentSetupResult;
 	agentsRan: boolean;
@@ -814,6 +815,7 @@ const executePostScaffold = async (
 	let linked = initLink !== undefined;
 	// Init pulled what its own neon.ts declares; the template's can declare more.
 	let envPullPending = linked;
+	let onDefaultBranch = false;
 	let skippedLinkForDeps = false;
 	let agentSetup: InitAgentSetupResult = choices.agentSetup;
 	let agentsRan = false;
@@ -920,8 +922,9 @@ const executePostScaffold = async (
 				? { allowUnsafeTls: props.allowUnsafeTls }
 				: {}),
 		};
-		await linkProject(linkProps);
+		const link = await linkProject(linkProps);
 		linked = true;
+		onDefaultBranch = link?.isDefaultBranch === true;
 	}
 	const deploy =
 		installFailed || gitFailed
@@ -938,6 +941,7 @@ const executePostScaffold = async (
 		gitFailed,
 		git,
 		linked,
+		onDefaultBranch,
 		skippedLinkForDeps,
 		agentSetup,
 		agentsRan,
@@ -1146,6 +1150,8 @@ const printDoneSummary = (input: {
 	agentSetup: InitAgentSetupResult;
 	agentsRan: boolean;
 	linked: boolean;
+	/** This run linked the project's default branch, which is production once it is deployed. */
+	onDefaultBranch: boolean;
 	skippedLinkForDeps: boolean;
 	suggestLink: boolean;
 	hasNeonConfig: boolean;
@@ -1179,16 +1185,23 @@ const printDoneSummary = (input: {
 	if (!input.installed) {
 		next.push(formatInstallCommand(input.pm));
 	}
+	const setup = experimentalEnabled()
+		? formatScriptCommand(input.pm, input.targetDir, "setup")
+		: undefined;
+	// The setup changes the linked branch, and so does the app that runs after it.
+	const newBranch = "my-feature --create";
 	if (input.suggestLink) {
-		next.push(`${getCliName()} link`);
+		next.push(
+			`${getCliName()} link${setup ? ` --branch ${newBranch}` : ""}`,
+		);
 	}
 	if (input.envPullPending) {
 		next.push(`${getCliName()} env pull`);
 	}
-	const setup = experimentalEnabled()
-		? formatScriptCommand(input.pm, input.targetDir, "setup")
-		: undefined;
 	if (setup) {
+		if (input.onDefaultBranch) {
+			next.push(`${getCliName()} checkout ${newBranch}`);
+		}
 		// It prepares what a deploy needs, and the README covers the deploy.
 		next.push(setup);
 	} else if (input.deployNext) {
