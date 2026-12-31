@@ -132,6 +132,7 @@ import {
 } from "../utils/hooks.js";
 import {
 	type AddOptions,
+	DEPENDENCY_FIELDS,
 	formatInstallCommand,
 	installArgs,
 	missingPackageManagerHint,
@@ -355,14 +356,6 @@ export const envPullFlag = {
 } as const;
 
 // ── `config init` ─────────────────────────────────────────────────────────────
-
-/** package.json fields a dependency can be declared in. */
-const DEPENDENCY_FIELDS = [
-	"dependencies",
-	"devDependencies",
-	"peerDependencies",
-	"optionalDependencies",
-] as const;
 
 // npm's make-fetch-happen retries network errors while waiting for response
 // headers, but pacote does not retry a socket drop mid-tarball stream (e.g.
