@@ -136,6 +136,39 @@ describe("renderBranchSettingConflicts", () => {
 });
 
 describe("renderAppliedChanges", () => {
+	it("aligns all Auth updates under one heading without changing the receipt", () => {
+		const changes: AppliedChange[] = [
+			{ kind: "service", action: "create", identifier: "auth" },
+			...["auth.allowLocalhost", "auth.logsExport"].map((field) => ({
+				kind: "service" as const,
+				action: "update" as const,
+				identifier: "auth",
+				details: {
+					changes: [{ field, current: true, desired: false }],
+				},
+			})),
+		];
+		const original = structuredClone(changes);
+		for (const title of [
+			"Planned changes",
+			"Applied changes",
+			"Applied before failure",
+		]) {
+			expect(
+				renderAppliedChanges(changes, title, { color: false }).split(
+					"\n",
+				),
+			).toEqual([
+				title,
+				"  + Neon Auth",
+				"  ~ Neon Auth",
+				"      auth.allowLocalhost  true → false",
+				"      auth.logsExport      true → false",
+			]);
+		}
+		expect(changes).toEqual(original);
+	});
+
 	it("returns empty string when there are no changes", () => {
 		expect(
 			renderAppliedChanges([], "Planned changes", { color: false }),
@@ -329,6 +362,34 @@ describe("renderAppliedChanges", () => {
 		expect(stripAnsi(colored)).toBe(plain);
 	});
 
+	it("lists config keys on their own lines next to the secrets", () => {
+		const changes: AppliedChange[] = [
+			{
+				kind: "service",
+				action: "update",
+				identifier: "function:api",
+				details: {
+					slug: "api",
+					envSet: ["RESEND_API_KEY"],
+					envUnset: [],
+					configSet: ["LOG_LEVEL"],
+					configUnset: ["REGION"],
+				},
+			},
+		];
+		expect(
+			renderAppliedChanges(changes, "Planned changes", {
+				color: false,
+			}).split("\n"),
+		).toEqual([
+			"Planned changes",
+			"  ~ function api",
+			"      env set       RESEND_API_KEY",
+			"      config set    LOG_LEVEL",
+			"      config unset  REGION",
+		]);
+	});
+
 	it("renders a Data API disable as a - line", () => {
 		const changes: AppliedChange[] = [
 			{ kind: "service", action: "delete", identifier: "dataApi" },
@@ -347,6 +408,26 @@ describe("renderAppliedChanges", () => {
 			color: false,
 		});
 		expect(text.split("\n")[1]).toBe("  + Realtime");
+	});
+
+	it("renders a search change with its extensions and database", () => {
+		const changes: AppliedChange[] = [
+			{
+				kind: "service",
+				action: "delete",
+				identifier: "search",
+				details: {
+					databaseName: "neondb",
+					extensions: ["lakebase_text", "lakebase_vector"],
+				},
+			},
+		];
+		const text = renderAppliedChanges(changes, "Planned changes", {
+			color: false,
+		});
+		expect(text.split("\n")[1]).toBe(
+			"  - Lakebase Search (lakebase_text, lakebase_vector in neondb)",
+		);
 	});
 
 	it("renders a custom-domain register as + domain <hostname> -> <slug>", () => {

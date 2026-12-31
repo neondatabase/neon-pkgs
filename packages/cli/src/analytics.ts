@@ -12,7 +12,13 @@ import { type AuthContext, getAuthContext } from "./auth_context.js";
 import { credentialsPath } from "./config.js";
 import { isCurrentBranchProbe, isProfileCommand } from "./context.js";
 import { storeFor } from "./credential_io.js";
-import { getCliAgent, getGithubEnvVars, getTty, isCi } from "./env.js";
+import {
+	getCliAgent,
+	getCliReferrer,
+	getGithubEnvVars,
+	getTty,
+	isCi,
+} from "./env.js";
 import { type ErrorCode, isUnexpectedError } from "./errors.js";
 import { log } from "./log.js";
 import pkg from "./pkg.js";
@@ -27,6 +33,9 @@ const WRITE_KEY = "3SQXn5ejjXWLEJ8xU2PRYhAotLtTaeeV";
  */
 const hasCurrentBranchArgv = (): boolean =>
 	process.argv.includes("--current-branch");
+
+// As in utils/formats.ts, which would be one more module to load for every command.
+const BRANCH_ID = /^br-[a-z0-9]+-[a-z0-9]+-[a-z0-9]+$/;
 
 const ANONYMOUS = "anonymous";
 
@@ -121,9 +130,33 @@ export const telemetryCredential = (
 
 let client: Analytics | undefined;
 let clientInitialized = false;
-let errorEventContext: ErrorEventContext | undefined;
+// Commands can load application dotenv files into process.env, even before a retry.
+let invocation: ReturnType<typeof captureInvocation> | undefined;
 /** Set with the client, so it exists only when analytics is on. */
 let anonymousId: string | undefined;
+
+const captureInvocation = (flagValue: unknown) => {
+	const referrer = getCliReferrer(flagValue, process.env);
+	if (
+		referrer === undefined &&
+		((typeof flagValue === "string" && flagValue.trim() !== "") ||
+			Boolean(process.env.NEON_REFERRER?.trim()))
+	) {
+		log.debug(
+			"Ignoring invalid CLI referrer; expected a lowercase slug matching [a-z0-9][a-z0-9._-]{0,63}",
+		);
+	}
+	return {
+		shared: {
+			version: pkg.version,
+			...(referrer ? { referrer } : {}),
+			ci: isCi(),
+			agent: getCliAgent(process.env),
+			tty: getTty(),
+		},
+		githubEnvVars: getGithubEnvVars(process.env),
+	};
+};
 
 type AnalyticsEventArgs = {
 	_: (string | number)[];
@@ -135,28 +168,38 @@ type AnalyticsEventArgs = {
 	terms?: string;
 	query?: string;
 	url?: string;
+	referrer?: unknown;
+	create?: boolean;
+};
+
+let runningCommand: string | undefined;
+
+/**
+ * Names the command for `CLI Error`. `readNames` returns the matched command names, never
+ * `args._`, which on a usage error still holds words the user typed.
+ */
+export const recordCommand = (readNames: () => readonly string[]) => {
+	// Telemetry must never fail a command.
+	try {
+		runningCommand = readNames().join(" ") || undefined;
+	} catch (err) {
+		log.debug("Could not read the matched command: %s", err);
+	}
 };
 
 type InputForm = "positional" | "flag";
 
-type AnalyticsEventProperties = {
-	version: string;
+type EventContext = ReturnType<typeof captureInvocation>["shared"];
+
+type AnalyticsEventProperties = EventContext & {
 	command: string;
 	flags: {
 		output: string | undefined;
 	};
+	/** Whether `link` was asked to create the branch. Left out for other commands. */
+	create_branch?: boolean;
 	input_form?: InputForm;
-	ci: boolean;
-	agent: ReturnType<typeof getCliAgent>;
-	tty: ReturnType<typeof getTty>;
 	githubEnvVars: ReturnType<typeof getGithubEnvVars>;
-};
-
-type ErrorEventContext = {
-	version: string;
-	ci: boolean;
-	agent: ReturnType<typeof getCliAgent>;
-	tty: ReturnType<typeof getTty>;
 };
 
 /** Lets tests send to a local collector; the CLI itself always uses track.neon.tech. */
@@ -192,7 +235,7 @@ export const initAnalyticsClientMiddleware = (
 		return;
 	}
 	clientInitialized = true;
-	errorEventContext = getErrorAnalyticsEventContext(args);
+	invocation = captureInvocation(args.referrer);
 	client = new Analytics({
 		writeKey: WRITE_KEY,
 		host: "https://track.neon.tech",
@@ -301,6 +344,7 @@ export const analyticsMiddleware = (args: {
 		}
 	}
 
+	invocation ??= captureInvocation(args.referrer);
 	const startedProperties = getAnalyticsEventProperties(args);
 	const controller = new AbortController();
 	lookups.add(controller);
@@ -443,15 +487,6 @@ const settleErrorReports = async (deadline: number | undefined) => {
 	await untilDeadline(reports, deadline);
 };
 
-const getErrorAnalyticsEventContext = (
-	_args: AnalyticsEventArgs,
-): ErrorEventContext => ({
-	version: pkg.version,
-	ci: isCi(),
-	agent: getCliAgent(process.env),
-	tty: getTty(),
-});
-
 // `nak_live_…` is the credential token id (also AWS_ACCESS_KEY_ID). CLI Started
 // joins argv, so `credentials reveal <tokenId>` would otherwise ship the key id.
 const CREDENTIAL_TOKEN_ID = /\bnak_live_[0-9a-f]+\b/gi;
@@ -522,9 +557,23 @@ const recordProfileArgument = (args: {
 			: undefined;
 };
 
+/** What Postgres or the SQL endpoint reported for a failed `@neon/config` SQL statement can name the user's tables, indexes, and roles. */
+const POSTGRES_DIAGNOSTICS =
+	/(Postgres|The SQL endpoint) said: .*?(?= Postgres rolled back the transaction, so nothing changed\.|$)/gs;
+
+const redactPostgresDiagnostics = (text: string): string =>
+	text.replace(POSTGRES_DIAGNOSTICS, "$1 said: <redacted>.");
+
+const redactFunctionNames = (text: string): string =>
+	text.replace(
+		/".*?" (is not a valid function slug: [^\n]*?)(?: Try "[a-z0-9]+"\.)?(?=\n|$)/gs,
+		'"<redacted>" $1',
+	);
+
 /**
- * Error text as telemetry may send it: no credential token ids, no profile names. Stored names
- * go first, because a typed name such as `with` would otherwise break the text they match on.
+ * Error text as telemetry may send it: no credential token ids, no profile names, no rejected
+ * function names, no Postgres diagnostics. Stored names go first, because a typed name such as `with` would otherwise break
+ * the text they match on.
  */
 export const redactErrorText = (text: string): string => {
 	const { profileFlag, profileEnv } = credentialInputs();
@@ -532,7 +581,11 @@ export const redactErrorText = (text: string): string => {
 		(name) => [name, name.trim()],
 	);
 	return redactProfileNames(
-		redactStoredProfileNames(redactCredentialTokenIds(text)),
+		redactStoredProfileNames(
+			redactCredentialTokenIds(
+				redactFunctionNames(redactPostgresDiagnostics(text)),
+			),
+		),
 		typed,
 	);
 };
@@ -558,7 +611,7 @@ const redactStack = (err: Error): string | undefined => {
 export const getErrorAnalyticsEventProperties = (
 	err: Error,
 	errCode: ErrorCode,
-	context?: ErrorEventContext,
+	context?: Partial<EventContext> & { command?: string },
 ) => {
 	const apiError = isNeonApiError(err) ? err : undefined;
 	const requestId = apiError?.headers?.["x-neon-ret-request-id"];
@@ -582,11 +635,10 @@ export const sendError = (err: Error, errCode: ErrorCode) => {
 	if (requestId) {
 		log.debug("Failed request ID: %s", requestId);
 	}
-	const properties = getErrorAnalyticsEventProperties(
-		err,
-		errCode,
-		errorEventContext,
-	);
+	const properties = getErrorAnalyticsEventProperties(err, errCode, {
+		...invocation?.shared,
+		...(runningCommand ? { command: runningCommand } : {}),
+	});
 	enqueue((analytics, { userId }) => {
 		analytics.track({
 			event: "CLI Error",
@@ -624,11 +676,13 @@ export const trackEvent = (
 	if (!client) {
 		return;
 	}
+	const referrer = invocation?.shared.referrer;
+	const payload = referrer ? { ...properties, referrer } : properties;
 	enqueue((analytics, { userId }) => {
 		analytics.track({
 			event,
 			...analyticsIdentity(userId, anonymousId),
-			properties,
+			properties: payload,
 		});
 	});
 	log.debug("Sent CLI event: %s", event);
@@ -705,7 +759,7 @@ export const takeCommandSuccessExtras = (): CommandSuccessExtras => {
 export const commandSuccessProperties = (
 	args: AnalyticsEventArgs & {
 		projectId?: string;
-		branchId?: string;
+		branchId?: unknown;
 		accountId?: string;
 		authMethod?: string;
 		authData?: string;
@@ -713,7 +767,12 @@ export const commandSuccessProperties = (
 ) => ({
 	...getAnalyticsEventProperties(args),
 	projectId: args.projectId,
-	branchId: args.branchId,
+	// `--branch-id` also takes a name, which people choose themselves. For a command that
+	// doesn't declare it, yargs can parse it as a boolean, a number or an array.
+	branchId:
+		typeof args.branchId === "string" && BRANCH_ID.test(args.branchId)
+			? args.branchId
+			: undefined,
 	accountId: args.accountId,
 	authMethod: args.authMethod,
 	authData: args.authData,
@@ -746,16 +805,18 @@ export const getAnalyticsEventProperties = (
 	args: AnalyticsEventArgs,
 ): AnalyticsEventProperties => {
 	const form = inputForm(args);
+	const { shared, githubEnvVars } =
+		invocation ?? captureInvocation(args.referrer);
 	return {
-		version: pkg.version,
+		...shared,
 		command: analyticsCommand(args),
+		...(args._[0] === "link"
+			? { create_branch: args.create === true }
+			: {}),
 		flags: {
 			output: args.output,
 		},
 		...(form ? { input_form: form } : {}),
-		ci: isCi(),
-		agent: getCliAgent(process.env),
-		tty: getTty(),
-		githubEnvVars: getGithubEnvVars(process.env),
+		githubEnvVars,
 	};
 };

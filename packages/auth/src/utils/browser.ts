@@ -7,6 +7,23 @@ export const isBrowser = (): boolean => {
 };
 
 /**
+ * Checks if the code runs on the main thread of a browser page, where `window` is the
+ * global object and has a `document`.
+ *
+ * Everything else counts as a server, including runtimes that only look like a browser:
+ * edge and worker runtimes have a `location` or `self` but no `document`, Deno can have
+ * a `window`, and React Native has a `window` but no `document`.
+ */
+export const isBrowserPage = (): boolean => {
+	return (
+		!("Deno" in globalThis) &&
+		typeof document !== "undefined" &&
+		globalThis.window !== undefined &&
+		globalThis.window === globalThis
+	);
+};
+
+/**
  * Checks if BroadcastChannel API is available
  * Used for cross-tab authentication state synchronization
  * @returns true if BroadcastChannel is available (browser only)

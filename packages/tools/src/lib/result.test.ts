@@ -1,7 +1,16 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, expectTypeOf, test } from "vitest";
 import { toToolResult } from "./result.js";
 
 describe("toToolResult", () => {
+	test("preserves Loki sample positions through JSON-safe result types", async () => {
+		const samples: readonly (readonly [number, string])[] = [
+			[1793491200.5, "9007199254740993"],
+		];
+		const { data } = await toToolResult(samples);
+		expectTypeOf(data).toEqualTypeOf<[number, string][]>();
+		expect(data).toEqual(samples);
+	});
+
 	test("serializes a Buffer the way JSON.stringify does", async () => {
 		const payload = Buffer.from([0xde, 0xad, 0xbe, 0xef]);
 		const { data } = await toToolResult([{ payload }]);

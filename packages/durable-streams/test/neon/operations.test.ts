@@ -264,7 +264,11 @@ test("quiescence waits for writers, fences cached runtimes, and resumes only aft
 			environmentId: "wrong-retry-target",
 		}),
 	).rejects.toThrow("Installation changed");
-	expect((await request(old, "before", "POST", "blocked")).status).toBe(503);
+	const started = server();
+	for (const runtime of [old, started])
+		expect(
+			(await request(runtime, "before", "POST", "blocked")).status,
+		).toBe(503);
 	await expect(finishRecovery(pool, { schema, token })).rejects.toThrow(
 		"Verify every sealed manifest",
 	);
@@ -298,9 +302,12 @@ test("quiescence waits for writers, fences cached runtimes, and resumes only aft
 	expect(checked).toEqual({ complete: true, verified: 1 });
 	await finishRecovery(pool, { schema, token });
 	expect((await request(old, "before")).status).toBe(503);
-	expect(await (await request(server(), "before")).text()).toBe(
-		"preserved sealed data",
-	);
+	expect((await request(old, "before", "POST", "blocked")).status).toBe(503);
+	// A runtime that started during the recovery knows the new epoch.
+	for (const runtime of [started, server()])
+		expect(await (await request(runtime, "before")).text()).toBe(
+			"preserved sealed data",
+		);
 	expect((await finishRecovery(pool, { schema, token })).serving_state).toBe(
 		"active",
 	);

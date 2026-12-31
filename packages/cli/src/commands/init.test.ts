@@ -272,6 +272,38 @@ describe("init handler", () => {
 		expect(initConfig.mock.calls[0]?.[0]).not.toHaveProperty("project");
 	});
 
+	test("--services search reaches the config step and cli_init_end", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "neon-init-search-"));
+		const ops = makeOperations();
+		const initConfig = vi.fn().mockResolvedValue(undefined);
+		vi.spyOn(process.stdout, "write").mockReturnValue(true);
+		const { handler } = await import("./init.js");
+		const { trackEvent } = await import("../analytics.js");
+		vi.mocked(trackEvent).mockClear();
+
+		await handler(
+			baseProps({
+				cwd,
+				operations: ops,
+				yes: true,
+				link: false,
+				contextFile: join(cwd, ".neon"),
+				initConfig,
+				services: ["search"],
+				analytics: true,
+			}),
+		);
+
+		expect(initConfig).toHaveBeenCalledWith(
+			expect.objectContaining({ services: ["search"] }),
+		);
+		expect(
+			vi
+				.mocked(trackEvent)
+				.mock.calls.find((call) => call[0] === "cli_init_end")?.[1],
+		).toEqual(expect.objectContaining({ services: ["search"] }));
+	});
+
 	test("empty -y is Recommended in place: skills fallback, link, default neon.ts", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "neon-init-empty-y-"));
 		const ops = makeOperations();
@@ -845,11 +877,23 @@ describe("init handler", () => {
 		});
 
 		describe("without git", () => {
-			/** A PATH whose only command is an `npx` that fails like the skills CLI when it cannot clone. */
+			/**
+			 * A PATH whose only commands are an `npm` that answers the release-age lookup and an
+			 * `npx` that fails like the skills CLI when it cannot clone.
+			 */
 			const pathWithoutGit = (): string => {
 				const bin = mkdtempSync(
 					join(tmpdir(), "neon-init-no-git-bin-"),
 				);
+				writeFileSync(
+					join(bin, "npm"),
+					[
+						"#!/bin/sh",
+						"printf 'npm-version=10.9.4\\noffline=false\\nbefore=null\\nmin-release-age=null\\n'",
+						"",
+					].join("\n"),
+				);
+				chmodSync(join(bin, "npm"), 0o755);
 				writeFileSync(
 					join(bin, "npx"),
 					[
@@ -3038,6 +3082,14 @@ describe("init handler", () => {
 			name: "a linked branch",
 			pinned: { projectId: "proj-1", branch: "main" },
 			services: ["ai-gateway", "auth"],
+			pulls: 1,
+			heading: "Neon setup needs a next step.",
+			outcome: "pending",
+		},
+		{
+			name: "a linked branch",
+			pinned: { projectId: "proj-1", branch: "main" },
+			services: ["search"],
 			pulls: 1,
 			heading: "Neon setup needs a next step.",
 			outcome: "pending",

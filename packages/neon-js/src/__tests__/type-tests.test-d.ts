@@ -8,10 +8,11 @@
 import { BetterAuthReactAdapter } from "@neon/auth/react/adapters";
 import {
 	BetterAuthVanillaAdapter,
+	type BetterAuthVanillaAdapterInstance,
 	SupabaseAuthAdapter,
 } from "@neon/auth/vanilla/adapters";
 import { describe, expectTypeOf, it } from "vitest";
-import { createClient } from "../client/client-factory";
+import { createClient, type NeonAuthConfig } from "../client/client-factory";
 
 // =============================================================================
 // Test 2: BetterAuthVanillaAdapter - should expose Better Auth API directly
@@ -226,6 +227,18 @@ describe("Supabase adapter is rejected by the main createClient", () => {
 		createClient("https://ep-xxx.c-2.us-east-2.aws.neon.build/db", {
 			// @ts-expect-error the Supabase-compatible client lives at `@neon/neon-js/supabase`
 			auth: { adapter: SupabaseAuthAdapter() },
+		});
+	});
+});
+
+describe("NeonAuthConfig", () => {
+	it("accepts allowAnonymous", () => {
+		const auth: NeonAuthConfig<BetterAuthVanillaAdapterInstance> = {
+			allowAnonymous: true,
+		};
+		createClient({
+			auth: { url: "https://auth.example.com", ...auth },
+			dataApi: { url: "https://data-api.example.com/rest/v1" },
 		});
 	});
 });

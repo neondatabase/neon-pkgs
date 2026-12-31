@@ -51,6 +51,9 @@ export type Context = {
 export const contextBranch = (context: Context): string | undefined =>
 	context.branch ?? context.branchId;
 
+const contextOrgId = (context: Context, projectId: unknown) =>
+	projectId && projectId !== context.projectId ? undefined : context.orgId;
+
 /**
  * True when the invocation is the offline "current branch" probe:
  * `(config) status --current-branch`. This mode only reads the pinned branch
@@ -95,10 +98,13 @@ export const isConfigInit = (args: {
 
 /**
  * `config add` edits the local `neon.ts` and never calls the Neon API, so the global auth
- * middleware and the single-project resolver skip it, like {@link isConfigInit}.
+ * middleware and the single-project resolver skip it, like {@link isConfigInit}. So does
+ * `functions add`.
  */
 export const isConfigAdd = (args: { _: (string | number)[] }): boolean =>
-	args._[0] === "config" && args._[1] === "add";
+	(args._[0] === "config" && args._[1] === "add") ||
+	((args._[0] === "functions" || args._[0] === "function") &&
+		args._[1] === "add");
 
 export const isFunctionsTemplateCommand = (args: {
 	_: (string | number)[];
@@ -456,7 +462,7 @@ export const enrichFromContext = (
 		}
 	}
 	if (!args.orgId) {
-		args.orgId = context.orgId;
+		args.orgId = contextOrgId(context, args.projectId);
 	}
 	if (!args.projectId) {
 		// An organization from `--org-id` or an org-only `.neon` keeps auto-detecting that
@@ -717,7 +723,7 @@ const hasGitignoreEntry = (content: string, entry: string): boolean => {
  * That's why path-scoped patterns (`config/.env`), negations (`!.env.local`), character
  * classes, and comments are all treated as "does not cover".
  */
-const gitignoreCovers = (line: string, entry: string): boolean => {
+export const gitignoreCovers = (line: string, entry: string): boolean => {
 	if (line === "" || line.startsWith("#") || line.startsWith("!")) {
 		return false;
 	}

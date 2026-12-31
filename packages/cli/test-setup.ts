@@ -1,5 +1,8 @@
 import { beforeAll } from "vitest";
 
+// Before the test file's imports: `commands/manifest.ts` reads it while loading.
+delete process.env.NEON_EXPERIMENTAL;
+
 beforeAll(() => {
 	process.env.CI = "true";
 	// Tests that clear CI for a child CLI would otherwise get the skills notice, which reads the

@@ -183,6 +183,17 @@ describe("configInputSchema", () => {
 		}
 	});
 
+	test("accepts a function for allowed origins without calling it", () => {
+		const allowedOrigins = () => {
+			throw new Error("called");
+		};
+		expect(
+			configInputSchema.safeParse({
+				preview: { realtime: { allowedOrigins } },
+			}).success,
+		).toBe(true);
+	});
+
 	test("rejects Realtime at the top level", () => {
 		expect(configInputSchema.safeParse({ realtime: true }).success).toBe(
 			false,
@@ -828,7 +839,26 @@ describe("function env declarations", () => {
 		expect(
 			issues({ TOKEN: { value: "t", required: "production" } }),
 		).toContain(
-			'functions.hello.env.TOKEN: Expected a string or { value, required: true | false | "default-branch", onUndefined?: "unset" | "skip" }.',
+			'functions.hello.env.TOKEN: Expected a string or { value, required: true | false | "default-branch", onUndefined?: "unset" | "skip", type?: "secret" | "config" }.',
+		);
+	});
+
+	test('accepts type "secret" and "config"', () => {
+		expect(
+			parseEnv({
+				TOKEN: { value: "t", required: true, type: "secret" },
+				LOG_LEVEL: { value: "info", required: true, type: "config" },
+			}).success,
+		).toBe(true);
+	});
+
+	test("rejects an unknown type with the accepted forms", () => {
+		expect(
+			issues({
+				LOG_LEVEL: { value: "info", required: true, type: "plain" },
+			}),
+		).toContain(
+			'functions.hello.env.LOG_LEVEL: Expected a string or { value, required: true | false | "default-branch", onUndefined?: "unset" | "skip", type?: "secret" | "config" }.',
 		);
 	});
 });

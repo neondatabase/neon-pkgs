@@ -410,9 +410,10 @@ repo imported it. See below.
 Credential reading, profile resolution and config paths are shared by `neon` and `@neon/env`
 from `@neon-internals/cli-core` — the two that read a credential off disk; `@neon/config` takes
 an explicit key and reads nothing. `@neon-internals/env-core` is the second one, holding
-`fetchEnv` and `fetchEnvReusingSecrets`.
+`fetchEnv` and `fetchEnvReusingSecrets`. `@neon-internals/dev-runtime` runs one Function behind
+an HTTP server, for `neon dev` and `@neon/vite`.
 
-Both are `"private": true`, listed in each consumer's **`devDependencies`**, and inlined at
+They are `"private": true`, listed in each consumer's **`devDependencies`**, and inlined at
 build time because `packages/cli` and `packages/env` build with tsdown bundling on. So the code
 is compiled into every `dist` and nothing resolves at runtime. That is the whole reason the
 consumers bundle: a bare `@neon-internals/*` specifier surviving into `dist` would fail to
@@ -443,9 +444,9 @@ Bundled code lands in `dist/_chunks/`, kept off the `neon` tarball's public surf
 `packages/cli/src/package_exports.test.ts` pins it.
 
 **Keep them dependency-free** (`cli-core`: Node builtins only; `env-core`: `@neon/config` and
-nothing else) — they are bundled into each consumer, so anything they import becomes a runtime
+nothing else; `dev-runtime`: `@hono/node-server`, which both of its consumers depend on) — they are bundled into each consumer, so anything they import becomes a runtime
 dependency of every consumer. Keep loggers, yargs and API clients out; take a callback or a
-value instead. `cli-core`'s unit tests live in `packages/cli` and `env-core`'s in
+value instead. The unit tests of `cli-core` and `dev-runtime` live in `packages/cli` and `env-core`'s in
 `packages/env`, so each is covered once; `@neon/env`'s `resolve-api-key.test.ts` additionally
 checks that the two CLIs agree on credential precedence. Nothing re-exports them from a
 published package, so credential paths and ownership checks cannot become someone else's public
@@ -483,6 +484,14 @@ so "reach into an internal" is not a thing it can do.
 - `--help` lists every value an enum flag accepts (`--skill`, `--category`, supported agent names).
 - `-y` / `--yes` / `--default` is the non-interactive path. If it cannot decide, the error names the flag (and values) to pass. `neon link` with no project: pass `--project-id <id>`. `neon skills -y` with no agent: pass `--agent <name>`, run from a supported agent, or omit `-y` in a terminal to pick.
 - Every command exposes flags for every interactive question so it can run with no TTY (`--agent`, `--project-id`, `--skill`, `--global`, `--oauth`, `--project`, `--no-agent-setup`, …). Coding-agent targeting is `--agent <name>` on `skills`, `plugins`, `mcp`, `init`, and `bootstrap`; init Recommended detection is global config, project folders, and the host CLI. `init` may install the plugin and skills/MCP in one run; `bootstrap` still refuses that mix. `link` has no `--agent`.
+
+#### Which commands read `neon.ts`
+
+Only the dev workflow commands load or edit `neon.ts`: `init`, `bootstrap`, `claim create`, `link`, `checkout`, `git sync`, `dev`, `deploy`, `config init`, `config add`, `config plan`, `config apply`, `env pull`, and `functions add`. The API client commands work like the REST API: they act on the resource their arguments name and take the default org, project, and branch from `.neon` (`src/context.ts`).
+
+- An API client command never evaluates `neon.ts` (including its `branch` callback), fills a missing flag from it, or warns when it can't be loaded.
+- When the user wants what `neon.ts` declares, point to the dev workflow command in help and errors. `neon functions deploy api --src ./api` deploys from its flags; `neon deploy` applies all of `neon.ts`, including every function it declares.
+- Tests for an API client command run it next to a `neon.ts` that throws when evaluated.
 
 #### Staging-only features
 
@@ -651,6 +660,10 @@ Every public tool and every top-level input must have a description within budge
 -   Vitest for testing with `--passWithNoTests`
 -   TypeScript compilation with `tsc --noEmit` before bundling
 
+## Hidden and unreleased features need no migration path
+
+Only something listed in a published release's `--help` against production, documented in a README or the docs, or exported from a published package gets a migration path. Change anything else (a `hidden: true` flag or command, a staging-only feature, an unreleased change) in place, with no alias, rename error, placeholder option, or changeset line, and don't ask for one in review. Details: [`CONTRIBUTING.md`](./CONTRIBUTING.md#changing-hidden-or-unreleased-features).
+
 ## Release Management
 
 This project uses [Changesets](https://github.com/changesets/changesets) for version management. (Publishing to npm happens externally — see "Cutting a Release" below.)
@@ -692,6 +705,18 @@ To cut one:
 
 The `release` Claude Code skill (`.claude/skills/release/`) automates this end to end,
 including a git-vs-npm check that flags packages which changed but lack a changeset.
+
+### Python packages
+
+The packages under `python/` (currently `neon-functions`) publish to PyPI from the same external
+repository, but through a workflow of their own (`databricks/secure-public-registry-releases-eng` →
+`neon-functions.yml`, `-f ref=main`, a dry run unless `-f dry-run=false`), not `neon-pkgs.yml` and
+not from a workflow in this repo. It uploads with PyPI trusted publishing behind the
+`pypi-neon-functions` environment. They have no changesets: a release is a PR that bumps `version`
+in the package's `pyproject.toml` and runs `uv lock`, then the dispatch.
+[`python/neon-functions/RELEASING.md`](python/neon-functions/RELEASING.md) has the steps. PyPI
+never accepts the same file name twice, even after it is deleted, so a broken release needs a new
+version.
 
 ### Publish order
 

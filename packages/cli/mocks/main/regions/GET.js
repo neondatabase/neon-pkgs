@@ -1,4 +1,5 @@
-export default function (_req, res) {
+// Without `org_id` the API also lists regions that refuse new projects.
+export default function (req, res) {
   res.json({
     regions: [
       {
@@ -29,6 +30,17 @@ export default function (_req, res) {
         geo_lat: '50.1',
         geo_long: '8.7',
       },
+      ...(req.query.org_id
+        ? []
+        : [
+            {
+              region_id: 'azure-gwc',
+              name: 'Azure Germany West Central (Frankfurt)',
+              default: false,
+              geo_lat: '50.1',
+              geo_long: '8.7',
+            },
+          ]),
     ],
   });
 }

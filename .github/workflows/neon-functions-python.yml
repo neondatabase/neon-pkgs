@@ -1,0 +1,104 @@
+name: neon-functions (Python)
+
+permissions:
+    contents: read
+    id-token: write # mint the JFrog OIDC token for the PyPI mirror
+
+concurrency:
+    group: neon-functions-python-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The Python package is outside the pnpm workspace, so ci.yml's affected-package detection
+# never selects it. It gets its own path filter instead.
+on:
+    pull_request:
+        paths:
+            - python/neon-functions/**
+            - .github/workflows/neon-functions-python.yml
+    push:
+        branches:
+            - main
+        paths:
+            - python/neon-functions/**
+            - .github/workflows/neon-functions-python.yml
+
+defaults:
+    run:
+        working-directory: python/neon-functions
+
+jobs:
+    test:
+        name: Test (Python ${{ matrix.python }})
+        strategy:
+            fail-fast: false
+            matrix:
+                # The oldest Python the package declares, and the one Neon runs.
+                python: ['3.10', '3.14']
+        runs-on:
+            group: databricks-ghec-untrusted-runner-group
+            labels: linux-ubuntu-latest-untrusted-2core-8gb
+        steps:
+            - name: Harden the runner (Audit all outbound calls)
+              uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+              with:
+                  egress-policy: audit
+
+            - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+            - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+              with:
+                  version: '0.12.17'
+                  enable-cache: false
+            # The protected runners can't reach pypi.org; packages (the build backend) come
+            # through the JFrog PyPI mirror instead, as npm packages do in ./.github/actions/prepare.
+            - name: Set up JFrog CLI with OIDC
+              id: jfrog
+              uses: jfrog/setup-jfrog-cli@279b1f629f43dd5bc658d8361ac4802a7ef8d2d5 # v4.9.1
+              env:
+                  JF_URL: https://databricks.jfrog.io
+              with:
+                  oidc-provider-name: github-actions
+            - name: Point uv at the JFrog PyPI mirror
+              working-directory: .
+              run: echo "UV_INDEX_URL=https://${{ steps.jfrog.outputs.oidc-user }}:${{ steps.jfrog.outputs.oidc-token }}@databricks.jfrog.io/artifactory/api/pypi/db-pypi/simple" >> "$GITHUB_ENV"
+            # --locked fails when uv.lock no longer matches pyproject.toml.
+            - run: uv run --locked --python ${{ matrix.python }} -m unittest discover -s tests -v
+    build:
+        name: Build
+        runs-on:
+            group: databricks-ghec-untrusted-runner-group
+            labels: linux-ubuntu-latest-untrusted-2core-8gb
+        steps:
+            - name: Harden the runner (Audit all outbound calls)
+              uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+              with:
+                  egress-policy: audit
+
+            - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+            - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+              with:
+                  version: '0.12.17'
+                  enable-cache: false
+            # The protected runners can't reach pypi.org; packages (the build backend) come
+            # through the JFrog PyPI mirror instead, as npm packages do in ./.github/actions/prepare.
+            - name: Set up JFrog CLI with OIDC
+              id: jfrog
+              uses: jfrog/setup-jfrog-cli@279b1f629f43dd5bc658d8361ac4802a7ef8d2d5 # v4.9.1
+              env:
+                  JF_URL: https://databricks.jfrog.io
+              with:
+                  oidc-provider-name: github-actions
+            - name: Point uv at the JFrog PyPI mirror
+              working-directory: .
+              run: echo "UV_INDEX_URL=https://${{ steps.jfrog.outputs.oidc-user }}:${{ steps.jfrog.outputs.oidc-token }}@databricks.jfrog.io/artifactory/api/pypi/db-pypi/simple" >> "$GITHUB_ENV"
+            - run: uv build --python 3.14 --out-dir dist
+            # The package must stay a single pure-Python wheel that installs on every platform.
+            - name: Check the wheel is pure Python and typed
+              run: |
+                  shopt -s nullglob
+                  wheels=(dist/*.whl)
+                  if [[ ${#wheels[@]} -ne 1 || "${wheels[0]}" != *-py3-none-any.whl ]]; then
+                      echo "::error::expected exactly one py3-none-any wheel, got: ${wheels[*]}"
+                      exit 1
+                  fi
+                  python3 -m zipfile -l "${wheels[0]}" | grep -q 'neon_functions/py.typed' \
+                      || { echo "::error::the wheel is missing neon_functions/py.typed"; exit 1; }

@@ -2,6 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	type BranchTarget,
+	type DeployFunctionInput,
 	defineConfig,
 	ErrorCode,
 	type NeonFunctionDeploymentSnapshot,
@@ -10,7 +12,7 @@ import {
 } from "@neon/config";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { FakeNeonApi } from "./fake-neon-api.js";
-import { pushConfig } from "./push-config.js";
+import { pushConfig, rewriteFunctionEnvError } from "./push-config.js";
 
 // A real on-disk function source so `buildFunctionBundle` (real esbuild) has something to
 // bundle. We avoid mocks per the project's no-mocks rule: the deploy path runs esbuild for
@@ -278,7 +280,7 @@ describe("pushConfig", () => {
 			api.seedNeonDataApi("proj-push", "br-main", "neondb", {
 				url: "https://br-main.fake.neon.tech/data-api/neondb",
 				status: "ready",
-				settings: { dbMaxRows: 100 },
+				settings: { dbMaxRows: 100, serverTimingEnabled: true },
 			});
 			return { api, projectId };
 		};
@@ -309,13 +311,20 @@ describe("pushConfig", () => {
 		const update = withFlag.api.history.find(
 			(h) => h.method === "updateProjectBranchDataApi",
 		);
-		expect(update?.args[3]).toEqual({ dbMaxRows: 1000 });
+		expect(update?.args[3]).toEqual({
+			dbMaxRows: 1000,
+			serverTimingEnabled: true,
+		});
 		expect(result.applied).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
 					kind: "service",
 					action: "update",
 					identifier: "dataApi",
+					details: {
+						field: "settings",
+						settings: { dbMaxRows: 1000 },
+					},
 				}),
 			]),
 		);
@@ -565,6 +574,343 @@ describe("pushConfig", () => {
 				"br-main",
 			),
 		).resolves.toMatchObject({ enabled: false });
+	});
+
+	test("allowedOrigins as a function gets the branch's facts and plans, applies, and conflicts as its list", async () => {
+		const seen: BranchTarget[] = [];
+		const config = defineConfig({
+			preview: {
+				realtime: {
+					allowedOrigins: (branch) => {
+						seen.push(branch);
+						return branch.isDefault
+							? ["https://app.example.com"]
+							: ["*"];
+					},
+				},
+			},
+		});
+		const { api, projectId } = seededFake();
+		const options = { api, projectId, branchId: "br-main" };
+
+		const planned = await pushConfig(config, { ...options, dryRun: true });
+		expect(planned.applied).toContainEqual({
+			kind: "service",
+			action: "create",
+			identifier: "realtime",
+			details: { allowedOrigins: ["https://app.example.com"] },
+		});
+		expect(seen[0]).toMatchObject({
+			name: "main",
+			id: "br-main",
+			exists: true,
+			isDefault: true,
+			isProtected: false,
+		});
+
+		await pushConfig(config, options);
+		const again = await pushConfig(config, options);
+		expect(again.applied.map((change) => change.action)).toEqual(["noop"]);
+
+		const next = defineConfig({
+			preview: {
+				realtime: { allowedOrigins: () => ["https://new.example.com"] },
+			},
+		});
+		await expect(pushConfig(next, options)).rejects.toMatchObject({
+			conflicts: [
+				{
+					field: "preview.realtime.allowedOrigins",
+					current: ["https://app.example.com"],
+					desired: ["https://new.example.com"],
+				},
+			],
+		});
+		await pushConfig(next, { ...options, updateExisting: true });
+		await expect(
+			api.getProjectBranchRealtime(projectId, "br-main"),
+		).resolves.toMatchObject({
+			allowedOrigins: ["https://new.example.com"],
+		});
+	});
+
+	describe("search", () => {
+		const searchMethods = new Set([
+			"listDatabaseExtensions",
+			"createDatabaseExtensions",
+			"dropDatabaseExtensions",
+		]);
+
+		test("plans, applies, and then no-ops search: true", async () => {
+			const config = defineConfig({ search: true });
+			const { api, projectId } = seededFake();
+			const expected = {
+				kind: "service",
+				action: "create",
+				identifier: "search",
+				details: {
+					databaseName: "neondb",
+					extensions: ["lakebase_vector", "lakebase_text"],
+				},
+			};
+
+			const plan = await pushConfig(config, {
+				api,
+				projectId,
+				branchId: "br-main",
+				dryRun: true,
+			});
+			expect(plan.applied).toContainEqual(expected);
+			expect(
+				api.history.some(
+					(h) => h.method === "createDatabaseExtensions",
+				),
+			).toBe(false);
+
+			const applied = await pushConfig(config, {
+				api,
+				projectId,
+				branchId: "br-main",
+			});
+			expect(applied.applied).toContainEqual(expected);
+			await expect(
+				api.listDatabaseExtensions(projectId, "br-main", "neondb", [
+					"lakebase_text",
+					"lakebase_vector",
+					"vector",
+				]),
+			).resolves.toEqual([
+				{ name: "lakebase_text", installedVersion: "0.1.3" },
+				{ name: "lakebase_vector", installedVersion: "1.1.2" },
+				{ name: "vector", installedVersion: "0.8.7" },
+			]);
+
+			const again = await pushConfig(config, {
+				api,
+				projectId,
+				branchId: "br-main",
+			});
+			expect(again.applied.some((c) => c.identifier === "search")).toBe(
+				false,
+			);
+		});
+
+		test("search: false drops the extensions only with updateExisting", async () => {
+			const { api, projectId } = seededFake();
+			api.seedExtensions(projectId, "br-main", "neondb", {
+				lakebase_text: "0.1.3",
+				lakebase_vector: "1.1.2",
+				vector: "0.8.7",
+			});
+			const config = defineConfig({ search: false });
+
+			await expect(
+				pushConfig(config, { api, projectId, branchId: "br-main" }),
+			).rejects.toBeInstanceOf(PushConflictError);
+			expect(
+				api.history.some((h) => h.method === "dropDatabaseExtensions"),
+			).toBe(false);
+
+			const result = await pushConfig(config, {
+				api,
+				projectId,
+				branchId: "br-main",
+				updateExisting: true,
+			});
+			expect(result.applied).toContainEqual({
+				kind: "service",
+				action: "delete",
+				identifier: "search",
+				details: {
+					databaseName: "neondb",
+					extensions: ["lakebase_text", "lakebase_vector"],
+				},
+			});
+			await expect(
+				api.listDatabaseExtensions(projectId, "br-main", "neondb", [
+					"lakebase_text",
+					"lakebase_vector",
+					"vector",
+				]),
+			).resolves.toEqual([
+				{ name: "lakebase_text" },
+				{ name: "lakebase_vector" },
+				{ name: "vector", installedVersion: "0.8.7" },
+			]);
+		});
+
+		test("search: true on Postgres 15 is a conflict and changes nothing", async () => {
+			const api = new FakeNeonApi();
+			api.seedProject({
+				project: {
+					id: "proj-15",
+					name: "pg15",
+					regionId: "aws-us-east-1",
+					pgVersion: 15,
+				},
+				branches: [
+					{
+						branch: {
+							id: "br-main",
+							name: "main",
+							isDefault: true,
+						},
+					},
+				],
+			});
+			const error = await pushConfig(defineConfig({ search: true }), {
+				api,
+				projectId: "proj-15",
+				branchId: "br-main",
+				updateExisting: true,
+			}).catch((err: unknown) => err);
+			expect(error).toBeInstanceOf(PushConflictError);
+			expect((error as PushConflictError).conflicts).toMatchObject([
+				{
+					field: "search",
+					reason: expect.stringContaining(
+						"Lakebase Search requires Postgres 16 or later. This project runs Postgres 15.",
+					),
+				},
+			]);
+			expect(
+				api.history.some(
+					(h) => h.method === "createDatabaseExtensions",
+				),
+			).toBe(false);
+		});
+
+		test("uses the branch's only database when it is not neondb", async () => {
+			const api = new FakeNeonApi();
+			api.seedProject({
+				project: {
+					id: "proj-db",
+					name: "custom-db",
+					regionId: "aws-us-east-1",
+					pgVersion: 17,
+				},
+				branches: [
+					{
+						branch: {
+							id: "br-main",
+							name: "main",
+							isDefault: true,
+						},
+						roles: [{ name: "app_owner" }],
+						databases: [{ name: "app", ownerName: "app_owner" }],
+					},
+				],
+			});
+			const result = await pushConfig(defineConfig({ search: true }), {
+				api,
+				projectId: "proj-db",
+				branchId: "br-main",
+			});
+			expect(result.applied).toContainEqual(
+				expect.objectContaining({
+					identifier: "search",
+					details: {
+						databaseName: "app",
+						extensions: ["lakebase_vector", "lakebase_text"],
+					},
+				}),
+			);
+		});
+
+		test("refuses to pick among several databases when none is neondb", async () => {
+			const api = new FakeNeonApi();
+			api.seedProject({
+				project: {
+					id: "proj-dbs",
+					name: "two-dbs",
+					regionId: "aws-us-east-1",
+					pgVersion: 17,
+				},
+				branches: [
+					{
+						branch: {
+							id: "br-main",
+							name: "main",
+							isDefault: true,
+						},
+						roles: [{ name: "app_owner" }],
+						databases: [
+							{ name: "app", ownerName: "app_owner" },
+							{ name: "analytics", ownerName: "app_owner" },
+						],
+					},
+				],
+			});
+			for (const search of [true, false]) {
+				await expect(
+					pushConfig(defineConfig({ search }), {
+						api,
+						projectId: "proj-dbs",
+						branchId: "br-main",
+						updateExisting: true,
+					}),
+				).rejects.toMatchObject({
+					code: ErrorCode.InvalidConfig,
+					message: expect.stringContaining(
+						'has 2 databases and none is named "neondb"',
+					),
+				});
+			}
+			expect(api.history.some((h) => searchMethods.has(h.method))).toBe(
+				false,
+			);
+		});
+
+		test("a child branch inherits the extensions, so its apply is a no-op", async () => {
+			const { api, projectId } = seededFake();
+			const config = defineConfig({ search: true });
+			await pushConfig(config, { api, projectId, branchId: "br-main" });
+			const { branch } = await api.createBranch(projectId, {
+				name: "preview",
+				parentId: "br-main",
+			});
+			const result = await pushConfig(config, {
+				api,
+				projectId,
+				branchId: branch.id,
+			});
+			expect(result.applied.some((c) => c.identifier === "search")).toBe(
+				false,
+			);
+		});
+
+		test("omitted search makes no extension calls", async () => {
+			const { api, projectId } = seededFake();
+			api.seedExtensions(projectId, "br-main", "neondb", {
+				lakebase_text: "0.1.3",
+			});
+			await pushConfig(defineConfig({}), {
+				api,
+				projectId,
+				branchId: "br-main",
+				updateExisting: true,
+			});
+			expect(api.history.some((h) => searchMethods.has(h.method))).toBe(
+				false,
+			);
+		});
+
+		test("an adapter without extension methods fails with a clear error", async () => {
+			const { api, projectId } = seededFake();
+			const adapter = Object.assign(Object.create(api), {
+				listDatabaseExtensions: undefined,
+			});
+			await expect(
+				pushConfig(defineConfig({ search: true }), {
+					api: adapter,
+					projectId,
+					branchId: "br-main",
+				}),
+			).rejects.toMatchObject({
+				code: ErrorCode.FeatureUnavailable,
+				message: expect.stringContaining("remove search from neon.ts"),
+			});
+		});
 	});
 
 	test("omitted Realtime does not fetch or mutate its remote state", async () => {
@@ -1006,6 +1352,73 @@ describe("pushConfig", () => {
 		expect(Array.from(input)).toEqual([1, 2, 3, 4]);
 	});
 
+	test("deploys a python314 function's bundle with its runtime", async () => {
+		const { api, projectId } = seededFake();
+		const config = defineConfig({
+			functions: {
+				api: {
+					name: "API",
+					source: "./api",
+					runtime: "python314",
+					entrypoint: "main:app",
+				},
+			},
+		});
+		const bundled: {
+			slug: string;
+			runtime: string;
+			entrypoint?: string;
+		}[] = [];
+		await pushConfig(config, {
+			api,
+			projectId,
+			branchId: "br-main",
+			waitForFunctionBuilds: false,
+			bundleFunction: async (fn) => {
+				bundled.push({
+					slug: fn.slug,
+					runtime: fn.runtime,
+					...(fn.entrypoint ? { entrypoint: fn.entrypoint } : {}),
+				});
+				return new Uint8Array([5, 6]);
+			},
+		});
+		expect(bundled).toEqual([
+			{ slug: "api", runtime: "python314", entrypoint: "main:app" },
+		]);
+		const deploys = api.history.filter(
+			(h) => h.method === "deployBranchFunction",
+		);
+		expect(deploys).toHaveLength(1);
+		const input = deploys[0].args[3] as {
+			bundle: Uint8Array;
+			runtime: string;
+		};
+		expect(input.runtime).toBe("python314");
+		expect(Array.from(input.bundle)).toEqual([5, 6]);
+	});
+
+	test("still plans a python314 function on a dry run", async () => {
+		const { api, projectId } = seededFake();
+		const config = defineConfig({
+			functions: {
+				api: {
+					name: "API",
+					source: "./api",
+					runtime: "python314",
+					entrypoint: "main:app",
+				},
+			},
+		});
+		const result = await pushConfig(config, {
+			api,
+			projectId,
+			branchId: "br-main",
+			dryRun: true,
+		});
+		expect(JSON.stringify(result)).toContain("python314");
+	});
+
 	describe("declared function env", () => {
 		const declaredConfig = (values: Record<string, string | undefined>) =>
 			defineConfig({
@@ -1141,6 +1554,164 @@ describe("pushConfig", () => {
 				result.applied.find((c) => c.identifier === "function:fn1")
 					?.details,
 			).toMatchObject({ envSet: [], envUnset: ["CLEARED"] });
+		});
+
+		const typedConfig = () =>
+			defineConfig({
+				functions: {
+					fn1: {
+						name: "Hello World",
+						source: fnSource,
+						env: {
+							LOG_LEVEL: "info",
+							TOKEN: { value: "secret-token", required: true },
+							DSN: { value: "d", required: true, type: "secret" },
+							REGION: {
+								value: "config-region",
+								required: true,
+								type: "config",
+							},
+							FLAG: {
+								value: undefined,
+								required: false,
+								type: "config",
+							},
+							KEPT: {
+								value: undefined,
+								required: false,
+								onUndefined: "skip",
+								type: "config",
+							},
+						},
+					},
+				},
+			});
+		const deployInput = (api: FakeNeonApi) =>
+			api.history.find((h) => h.method === "deployBranchFunction")
+				?.args[3] as DeployFunctionInput;
+
+		test('sends type: "config" variables as config and every other variable as a secret', async () => {
+			const { api, projectId } = seededFake();
+			await pushConfig(typedConfig(), {
+				api,
+				projectId,
+				branchId: "br-main",
+				bundleFunction: noBundle,
+			});
+			const input = deployInput(api);
+			expect(input.environment).toEqual({
+				LOG_LEVEL: "info",
+				TOKEN: "secret-token",
+				DSN: "d",
+			});
+			expect(input.config).toEqual({ REGION: "config-region", FLAG: "" });
+		});
+
+		test("a neon.ts without type sends no config", async () => {
+			const { api, projectId } = seededFake();
+			await pushConfig(declaredConfig({ TOKEN: "t", DSN: "d" }), {
+				api,
+				projectId,
+				branchId: "br-main",
+				bundleFunction: noBundle,
+			});
+			expect(deployInput(api)).not.toHaveProperty("config");
+		});
+
+		test.each([
+			{ dryRun: true },
+			{ dryRun: false },
+		])("the function change names config keys apart from secrets, without values (dryRun: $dryRun)", async ({
+			dryRun,
+		}) => {
+			const { api, projectId } = seededFake();
+			const result = await pushConfig(typedConfig(), {
+				api,
+				projectId,
+				branchId: "br-main",
+				bundleFunction: noBundle,
+				dryRun,
+			});
+			expect(
+				result.applied.find((c) => c.identifier === "function:fn1")
+					?.details,
+			).toMatchObject({
+				envSet: ["DSN", "LOG_LEVEL", "TOKEN"],
+				envUnset: [],
+				configSet: ["REGION"],
+				configUnset: ["FLAG"],
+			});
+			const serialized = JSON.stringify(result);
+			expect(serialized).not.toContain("secret-token");
+			expect(serialized).not.toContain("config-region");
+		});
+	});
+
+	describe("rewriteFunctionEnvError", () => {
+		const deploy = {
+			slug: "fn1",
+			branchName: "main",
+			configKeys: ["REGION", "FLAG"],
+		};
+
+		test("a secret declared as config gets the two-deploy fix", () => {
+			const err = rewriteFunctionEnvError(
+				new PlatformError(ErrorCode.Conflict, "generic 409", {
+					details: {
+						status: 409,
+						neonCode: "secret_reclassified",
+						neonMessage:
+							'secret cannot be reclassified as config: "REGION"',
+						requestId: "req-409",
+					},
+				}),
+				deploy,
+			);
+			expect(err).toBeInstanceOf(PlatformError);
+			if (!(err instanceof PlatformError)) return;
+			expect(err.code).toBe(ErrorCode.Conflict);
+			expect(err.message).toBe(
+				'Function "fn1" declares a variable with type: "config" in neon.ts that is a secret on branch main. A secret becomes config over two deploys: deploy once with that variable declared as { value: undefined, required: false } without type, which removes the secret, then restore its original declaration with type: "config" and deploy again. (HTTP 409; Neon API said: "secret cannot be reclassified as config: "REGION""; request id req-409)',
+			);
+			expect(err.details.neonCode).toBe("secret_reclassified");
+		});
+
+		test("the two-deploy fix names the variable when only one is declared as config", () => {
+			const err = rewriteFunctionEnvError(
+				new PlatformError(ErrorCode.Conflict, "generic 409", {
+					details: { status: 409, neonCode: "secret_reclassified" },
+				}),
+				{ ...deploy, configKeys: ["TOKEN"] },
+			);
+			expect(err).toBeInstanceOf(PlatformError);
+			if (!(err instanceof PlatformError)) return;
+			expect(err.message).toBe(
+				'Function "fn1" declares TOKEN with type: "config" in neon.ts that is a secret on branch main. A secret becomes config over two deploys: deploy once with TOKEN declared as { value: undefined, required: false } without type, which removes the secret, then restore its original declaration with type: "config" and deploy again. (HTTP 409)',
+			);
+		});
+
+		test("a project without config variables names the config keys to change", () => {
+			const err = rewriteFunctionEnvError(
+				new PlatformError(ErrorCode.ServerError, "generic 400", {
+					details: {
+						status: 400,
+						neonCode: "function_config_variables_unavailable",
+					},
+				}),
+				deploy,
+			);
+			expect(err).toBeInstanceOf(PlatformError);
+			if (!(err instanceof PlatformError)) return;
+			expect(err.message).toBe(
+				'Config variables aren\'t available for this project yet. Function "fn1" declares REGION, FLAG with type: "config" in neon.ts; remove type: "config" to deploy them as secrets. (HTTP 400)',
+			);
+		});
+
+		test("other errors pass through unchanged", () => {
+			const original = new PlatformError(ErrorCode.ServerError, "boom", {
+				details: { status: 400, neonCode: "invalid_runtime" },
+			});
+			expect(rewriteFunctionEnvError(original, deploy)).toBe(original);
 		});
 	});
 

@@ -1,6 +1,10 @@
 import { execa } from "execa";
 
 import pkg from "../pkg.js";
+import {
+	NpmReleaseAgeError,
+	npxReleaseAgeFlag,
+} from "../utils/npm_release_age.js";
 import { missingNpxMessage } from "../utils/package_manager.js";
 
 const TELEMETRY_BLOCKERS = ["DISABLE_TELEMETRY", "DO_NOT_TRACK"] as const;
@@ -131,7 +135,7 @@ export const skillsAddArgs = (options: {
 	if (options.skills.length === 0) {
 		throw new Error("skills add needs at least one --skill.");
 	}
-	const args = ["-y", SKILLS_PACKAGE, "add", options.source];
+	const args = ["add", options.source];
 	for (const skill of options.skills) {
 		args.push("--skill", skill);
 	}
@@ -206,8 +210,6 @@ export const skillsUpdateDetail = (output: string): string | undefined => {
 };
 
 export const skillsUpdateArgs = (options: { global: boolean }): string[] => [
-	"-y",
-	SKILLS_PACKAGE,
 	"update",
 	options.global ? "-g" : "-p",
 	"-y",
@@ -226,13 +228,57 @@ export type SkillsRunResult = {
 	stderr: string;
 };
 
+/** npm's release settings could not be read, so the skills CLI did not run. */
+export class SkillsLookupError extends Error {
+	readonly diagnostic: string | undefined;
+
+	constructor(message: string, diagnostic?: string) {
+		super(message);
+		this.name = "SkillsLookupError";
+		this.diagnostic = diagnostic;
+	}
+}
+
+/**
+ * The npx flag for the skills CLI run (`--before=<date>` or `--min-release-age=7`): releases at
+ * least 7 days old, for the skills CLI and every dependency npx installs with it, so registries
+ * and proxies that refuse newer tarballs still serve the install. `undefined` when npx needs
+ * none (see `releaseAgeFlag`).
+ */
+export const skillsReleaseAgeFlag = async (
+	cwd: string,
+): Promise<string | undefined> => {
+	try {
+		return await npxReleaseAgeFlag({ cwd, env: skillsChildEnv() });
+	} catch (error) {
+		if (isCommandMissing(error)) {
+			throw new Error(missingNpxMessage("neon skills", "skills CLI"));
+		}
+		if (error instanceof NpmReleaseAgeError) {
+			throw new SkillsLookupError(error.message, error.diagnostic);
+		}
+		throw new SkillsLookupError(
+			"Could not read npm's release settings.",
+			error instanceof Error ? error.message : String(error),
+		);
+	}
+};
+
+/** Runs `npx -y [<releaseAge>] skills@latest <args>`. */
 export const runSkillsCli = async (options: {
 	args: readonly string[];
+	releaseAge: string | undefined;
 	cwd: string;
 }): Promise<SkillsRunResult> => {
 	assertSkillsNode();
+	const args = [
+		"-y",
+		...(options.releaseAge === undefined ? [] : [options.releaseAge]),
+		SKILLS_PACKAGE,
+		...options.args,
+	];
 	try {
-		const result = await execa("npx", options.args, {
+		const result = await execa("npx", args, {
 			cwd: options.cwd,
 			env: skillsChildEnv(),
 			// extendEnv would copy DISABLE_TELEMETRY / DO_NOT_TRACK back in.

@@ -46,6 +46,7 @@ export default defineConfig({
   },
   auth: true,
   dataApi: true,
+  search: true,
   aiGateway: true,
   functions: {
     hello: { name: "Hello World", source: "./hello.ts" },
@@ -237,6 +238,20 @@ export default defineConfig({
   preview: {
     realtime: true,
   },
+});
+`);
+	});
+
+	it("seeds search: true after the Data API", () => {
+		const { source, seeded } = renderNeonConfigFromView(
+			{ auth: true, dataApi: true, search: true },
+			"main",
+		);
+		expect(seeded).toBe(true);
+		expect(source).toContain(`export default defineConfig({
+  auth: true,
+  dataApi: true,
+  search: true,
 });
 `);
 	});

@@ -130,26 +130,20 @@ export const searchDocsHeaders = (
 	return headers;
 };
 
+// Every neon.com page path uses only these characters. Anything else (a percent escape, "?",
+// "#", whitespace, NUL) changes the requested URL: neon.com answers 400 or 403, which would read
+// as a server failure, or returns a page other than <slug>.md.
+const DOC_SLUG = /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/;
+
 const validateDocSlug = (slug: string) => {
-	// neon.com answers 400 for an encoded NUL, which would read as a server failure.
-	if (slug.includes("\u0000")) {
-		throw new NeonToolCallerError(
-			"Invalid doc slug: NUL characters are not allowed",
-		);
-	}
 	if (slug.includes("..")) {
 		throw new NeonToolCallerError(
 			'Invalid doc slug: path traversal ("..") is not allowed',
 		);
 	}
-	if (slug.includes("://")) {
+	if (!DOC_SLUG.test(slug)) {
 		throw new NeonToolCallerError(
-			"Invalid doc slug: absolute URLs are not allowed",
-		);
-	}
-	if (slug.startsWith("/")) {
-		throw new NeonToolCallerError(
-			'Invalid doc slug: slug must not start with "/"',
+			'Invalid doc slug: pass the slug of a docs search hit, such as "docs/guides/prisma". A slug starts with a letter or digit and contains only letters, digits, "/", "-", "_" and "."',
 		);
 	}
 };

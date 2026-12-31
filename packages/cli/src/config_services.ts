@@ -15,9 +15,11 @@ const isToggleEnabled = (
 	return toggle.enabled !== false;
 };
 
-/** Postgres is omitted because every project includes it. */
-export const declaredNeonServices = (config: Config): NeonService[] => {
-	const services: NeonService[] = [];
+/** Postgres is omitted because every project includes it, and search for the reason on {@link declaresSearch}. */
+export const declaredNeonServices = (
+	config: Config,
+): Exclude<NeonService, "search">[] => {
+	const services: Exclude<NeonService, "search">[] = [];
 	if (isToggleEnabled(config.auth)) services.push("auth");
 	if (isToggleEnabled(config.dataApi)) services.push("data-api");
 	if (Object.keys(authoredBuckets(config) ?? {}).length > 0) {
@@ -38,17 +40,37 @@ export const declaredNeonServices = (config: Config): NeonService[] => {
 	return services;
 };
 
+/** Lakebase Search is a pair of Postgres extensions, so it has no env vars or claimable capability. */
+export const declaresSearch = (config: Config): boolean =>
+	isToggleEnabled(config.search);
+
 export type ClaimableRealtimeOptions = { allowed_origins?: string[] };
 
-/** `preview.realtime: true` enables Realtime without touching allowed origins. */
+/**
+ * `preview.realtime: true` enables Realtime without touching allowed origins. Neither does a
+ * function: it needs a branch, so {@link realtimeOriginsPolicy} applies it to the created one.
+ */
 export const claimableRealtimeOptions = (
 	config: Config,
 ): ClaimableRealtimeOptions | undefined => {
 	const realtime = config.preview?.realtime;
-	if (typeof realtime !== "object" || realtime.allowedOrigins === undefined) {
+	if (
+		typeof realtime !== "object" ||
+		realtime.allowedOrigins === undefined ||
+		typeof realtime.allowedOrigins === "function"
+	) {
 		return undefined;
 	}
 	return { allowed_origins: [...realtime.allowedOrigins] };
+};
+
+/** Only the Realtime part of `config`, when a function chooses its allowed origins. */
+export const realtimeOriginsPolicy = (config: Config): Config | undefined => {
+	const realtime = config.preview?.realtime;
+	return typeof realtime === "object" &&
+		typeof realtime.allowedOrigins === "function"
+		? { preview: { realtime } }
+		: undefined;
 };
 
 export type ClaimableDataApiCreateBody = {

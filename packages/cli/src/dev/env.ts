@@ -19,6 +19,7 @@ import {
 	pullConfig,
 } from "@neon/config-runtime";
 import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
+import { withoutOriginsFunction } from "@neon-internals/env-core/realtime-origins";
 import {
 	type CredentialOutcome,
 	fetchEnvReusingSecrets,
@@ -111,6 +112,8 @@ export type DevEnvContext = {
 	policy?: Config | null;
 	/** Role for the Postgres URLs (`env pull --role-name`). Omit to let `fetchEnv` auto-pick. */
 	roleName?: string;
+	/** Database for the Postgres URLs. Omit to let `fetchEnv` auto-pick. */
+	databaseName?: string;
 	/**
 	 * This request is talking to Claimable Neon. Skip credential minting.
 	 * neon.ts is still the source of truth when it only declares Postgres, Auth,
@@ -461,7 +464,7 @@ export const resolveNeonEnvVars = async (
 			);
 		}
 		const undeployed = await undeployedResources(
-			withoutFunctionsAndTriggers(config),
+			withoutEnvIndependentResources(config),
 			ctx,
 		);
 		if (undeployed.length === 0) return await fetchAndProject(config, ctx);
@@ -1034,13 +1037,16 @@ export const resolveDevEnv = async (
 };
 
 /**
- * Functions and triggers are omitted because `plan` treats undeployed ones as resources to
- * create, and local env does not depend on whether either is deployed.
+ * Functions, triggers, and search are omitted because `plan` treats undeployed ones as
+ * resources to create, and local env does not depend on whether any is deployed. Reading
+ * search state would also wake the branch's compute. Realtime's allowed origins don't affect
+ * the env either.
  */
-const withoutFunctionsAndTriggers = (config: Config): Config => {
-	const next: Config = { ...config };
+const withoutEnvIndependentResources = (config: Config): Config => {
+	const next: Config = { ...withoutOriginsFunction(config) };
 	if (next.functions !== undefined) delete next.functions;
 	if (next.triggers !== undefined) delete next.triggers;
+	if (next.search !== undefined) delete next.search;
 	if (next.preview?.functions) {
 		const previewWithoutFunctions = { ...next.preview };
 		delete previewWithoutFunctions.functions;
@@ -1103,7 +1109,7 @@ const deployedDeclaredServices = (
  * A planned change that provisions a branch-level resource the branch lacks: a
  * `create` on a service (Neon Auth, Data API, Realtime, a bucket). Branch setting
  * drift (`update`) and `noop`s are ignored — they don't block local dev — and
- * functions are excluded (see {@link withoutFunctionsAndTriggers}).
+ * functions are excluded (see {@link withoutEnvIndependentResources}).
  */
 const isMissingResource = (change: AppliedChange): boolean =>
 	change.kind === "service" &&
@@ -1125,6 +1131,7 @@ const fetchAndProject = async (
 		...apiOptions(ctx),
 		...(ctx.env ? { env: ctx.env } : {}),
 		...(ctx.roleName ? { roleName: ctx.roleName } : {}),
+		...(ctx.databaseName ? { databaseName: ctx.databaseName } : {}),
 		...(opts.keys ? { keys: opts.keys } : {}),
 		...(opts.revokeSuperseded === false ? { revokeSuperseded: false } : {}),
 		...(opts.resolvedBranch ? { resolvedBranch: opts.resolvedBranch } : {}),

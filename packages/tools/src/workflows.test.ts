@@ -172,6 +172,47 @@ describe("branches.create", () => {
 		});
 	});
 
+	test.each([
+		{ schema_only: true, sent: { init_source: "schema-only" } },
+		{ schema_only: false, sent: {} },
+	])("sends schema_only: $schema_only as $sent", async ({
+		schema_only,
+		sent,
+	}) => {
+		const { requests, tools } = createBranchOnlyTools();
+
+		await tools["branches.create"].execute({
+			project_id: "project-id",
+			name: "compliance-dev",
+			parent_lsn: "0/19FEBF0",
+			schema_only,
+		});
+
+		expect(await requests[0].json()).toEqual({
+			branch: {
+				name: "compliance-dev",
+				parent_lsn: "0/19FEBF0",
+				...sent,
+			},
+			endpoints: [{ type: "read_write" }],
+		});
+	});
+
+	test("rejects schema_only together with no_compute before any request", async () => {
+		const { requests, tools } = createBranchOnlyTools();
+
+		await expect(
+			tools["branches.create"].execute({
+				project_id: "project-id",
+				schema_only: true,
+				no_compute: true,
+			}),
+		).rejects.toThrow(
+			"schema_only needs a read-write compute; omit no_compute.",
+		);
+		expect(requests).toHaveLength(0);
+	});
+
 	test("rejects no_compute together with compute", () => {
 		const { tools } = createBranchOnlyTools();
 
