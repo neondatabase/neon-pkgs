@@ -38,13 +38,14 @@ describe("resolveContext — precedence", () => {
 			ok: true,
 			context: {
 				projectId: "proj-opt",
+				projectSource: "flag",
 				branch: "br-opt",
 				projectDir: root,
 			},
 		});
 	});
 
-	test("env wins over the .neon file when no option is given", () => {
+	test("env branch vars win over the .neon file when no option is given", () => {
 		const root = setup({
 			"package.json": "{}",
 			".neon/project.json": JSON.stringify({
@@ -54,14 +55,11 @@ describe("resolveContext — precedence", () => {
 		});
 		const result = resolveContext({
 			cwd: root,
-			env: {
-				NEON_PROJECT_ID: "proj-env",
-				NEON_BRANCH_ID: "br-env",
-			},
+			env: { NEON_BRANCH_ID: "br-env" },
 		});
 		expect(result).toMatchObject({
 			ok: true,
-			context: { projectId: "proj-env", branch: "br-env" },
+			context: { projectId: "proj-file", branch: "br-env" },
 		});
 	});
 
@@ -75,11 +73,11 @@ describe("resolveContext — precedence", () => {
 		});
 		const result = resolveContext({
 			cwd: root,
-			env: { NEON_PROJECT_ID: "proj-env", NEON_BRANCH: "feature-x" },
+			env: { NEON_BRANCH: "feature-x" },
 		});
 		expect(result).toMatchObject({
 			ok: true,
-			context: { projectId: "proj-env", branch: "feature-x" },
+			context: { projectId: "proj-file", branch: "feature-x" },
 		});
 	});
 
@@ -96,6 +94,7 @@ describe("resolveContext — precedence", () => {
 			ok: true,
 			context: {
 				projectId: "proj-file",
+				projectSource: "neon-file",
 				branch: "br-file",
 				projectDir: root,
 			},
@@ -116,10 +115,164 @@ describe("resolveContext — precedence", () => {
 			ok: true,
 			context: {
 				projectId: "proj-file",
+				projectSource: "neon-file",
 				branch: "main",
 				projectDir: root,
 			},
 		});
+	});
+});
+
+/**
+ * The `neon` CLI's order (`enrichFromContext` in `packages/cli/src/context.ts`): `--project-id`,
+ * then the closest `.neon`, then `NEON_PROJECT_ID`. Both CLIs run in the same directories, so
+ * `neon env pull` and `neon-env run` must land on the same project.
+ */
+describe("resolveContext — project order matches the neon CLI", () => {
+	const linked = () =>
+		setup({
+			"package.json": "{}",
+			".neon": JSON.stringify({ projectId: "proj-file", branch: "main" }),
+		});
+
+	test("NEON_PROJECT_ID alone names the project", () => {
+		const root = setup({ "package.json": "{}" });
+		const result = resolveContext({
+			cwd: root,
+			branch: "main",
+			env: { NEON_PROJECT_ID: "proj-env" },
+		});
+		expect(result).toEqual({
+			ok: true,
+			context: {
+				projectId: "proj-env",
+				projectSource: "env",
+				branch: "main",
+				projectDir: root,
+			},
+		});
+	});
+
+	test(".neon wins over a NEON_PROJECT_ID that names another project, and says so", () => {
+		const root = linked();
+		const result = resolveContext({
+			cwd: root,
+			env: { NEON_PROJECT_ID: "proj-env" },
+		});
+		expect(result).toEqual({
+			ok: true,
+			context: {
+				projectId: "proj-file",
+				projectSource: "neon-file",
+				branch: "main",
+				projectDir: root,
+			},
+			notice: "Using project proj-file from .neon. NEON_PROJECT_ID names proj-env; pass --project-id proj-env to use that project.",
+		});
+	});
+
+	test("the notice names the .neon a nested directory found", () => {
+		const root = setup({
+			".neon/project.json": JSON.stringify({
+				projectId: "proj-file",
+				branch: "main",
+			}),
+			"apps/web/package.json": "{}",
+		});
+		const result = resolveContext({
+			cwd: `${root}/apps/web`,
+			env: { NEON_PROJECT_ID: "proj-env" },
+		});
+		expect(result.ok && result.notice).toBe(
+			"Using project proj-file from ../../.neon/project.json. NEON_PROJECT_ID names proj-env; pass --project-id proj-env to use that project.",
+		);
+	});
+
+	test("no notice when .neon and NEON_PROJECT_ID agree", () => {
+		const root = linked();
+		const result = resolveContext({
+			cwd: root,
+			env: { NEON_PROJECT_ID: " proj-file " },
+		});
+		expect(result).toEqual({
+			ok: true,
+			context: {
+				projectId: "proj-file",
+				projectSource: "neon-file",
+				branch: "main",
+				projectDir: root,
+			},
+		});
+	});
+
+	test("--project-id wins over both, with no notice", () => {
+		const root = linked();
+		const result = resolveContext({
+			cwd: root,
+			projectId: "proj-flag",
+			env: { NEON_PROJECT_ID: "proj-env" },
+		});
+		expect(result).toEqual({
+			ok: true,
+			context: {
+				projectId: "proj-flag",
+				projectSource: "flag",
+				branch: "main",
+				projectDir: root,
+			},
+		});
+	});
+
+	test("a blank NEON_PROJECT_ID is unset", () => {
+		const root = linked();
+		expect(
+			resolveContext({ cwd: root, env: { NEON_PROJECT_ID: "  " } }),
+		).toEqual({
+			ok: true,
+			context: {
+				projectId: "proj-file",
+				projectSource: "neon-file",
+				branch: "main",
+				projectDir: root,
+			},
+		});
+		const unlinked = setup({ "package.json": "{}" });
+		const missing = resolveContext({
+			cwd: unlinked,
+			branch: "main",
+			env: { NEON_PROJECT_ID: "" },
+		});
+		expect(missing.ok).toBe(false);
+	});
+
+	// The CLI skips the variable here to keep its single-project lookup for the organization.
+	// neon-env has no such lookup, so the variable is the only candidate.
+	test("an organization-only .neon still reads NEON_PROJECT_ID", () => {
+		const root = setup({
+			".neon": JSON.stringify({ orgId: "org-file", branch: "main" }),
+		});
+		const result = resolveContext({
+			cwd: root,
+			env: { NEON_PROJECT_ID: "proj-env" },
+		});
+		expect(result).toEqual({
+			ok: true,
+			context: {
+				projectId: "proj-env",
+				projectSource: "env",
+				branch: "main",
+				projectDir: root,
+			},
+		});
+	});
+
+	test("the missing-project message lists the sources in that order", () => {
+		const root = setup({ "package.json": "{}" });
+		const result = resolveContext({ cwd: root, branch: "main", env: {} });
+		if (result.ok) throw new Error("expected failure");
+		expect(result.missing).toEqual([
+			"project id — pass `--project-id`, add `projectId` to `.neon` (run `npx neon link`), or set `NEON_PROJECT_ID`.",
+		]);
 	});
 });
 
