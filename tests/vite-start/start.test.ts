@@ -741,6 +741,9 @@ export const startInstance = createStart(() => ({ requestMiddleware: [sitemap] }
 		expect(sitemap).toBe(`<loc>${address}/extra</loc>`);
 	};
 
+	// Only for the build. In development, the pages are where Vite serves them.
+	const address = "https://app.example.com";
+	await appendFile(join(root, ".env.local"), `\nAPP_ORIGIN="${address}"`);
 	vi.stubEnv("TZ", "America/Los_Angeles");
 	onTestFinished(() => vi.unstubAllEnvs());
 	const server = await createServer(viteConfig(root));
@@ -752,8 +755,6 @@ export const startInstance = createStart(() => ({ requestMiddleware: [sitemap] }
 	const xml = { accept: "application/xml, text/xml" }; // As a crawler can ask.
 	expectPages(await read("/extra"), await read("/sitemap.xml", xml), origin);
 
-	const address = "https://app.example.com";
-	await appendFile(join(root, ".env.local"), `\nAPP_ORIGIN="${address}"`);
 	await build(root);
 	process.env.TZ = "UTC"; // As in a Function.
 	const web = await importWeb(root);
