@@ -102,7 +102,7 @@ The call signature, since it is no longer documented anywhere a consumer can rea
 const { vars, credential } = await fetchEnvReusingSecrets(config, {
     projectId,
     branch: "main",
-    env: { ...process.env, ...readEnvFile(".env") },
+    env: withEnvFile(process.env, readEnvFile(".env")),
 });
 
 // credential.keys    — the env vars its secrets surface under

@@ -1534,10 +1534,13 @@ async function resolveBranchCredentialSecrets(args: {
 				)
 			: null;
 
+	const mintedStorage = missing.storage ? minted : null;
+	const mintedGateway = missing.aiGateway ? minted : null;
 	return {
-		accessKeyId: storage?.tokenId ?? minted?.accessKeyId ?? "",
-		secretAccessKey: storage?.secret ?? minted?.secretAccessKey ?? "",
-		apiToken: gateway?.secret ?? minted?.apiToken ?? "",
+		accessKeyId: storage?.tokenId ?? mintedStorage?.accessKeyId ?? "",
+		secretAccessKey:
+			storage?.secret ?? mintedStorage?.secretAccessKey ?? "",
+		apiToken: gateway?.secret ?? mintedGateway?.apiToken ?? "",
 		created: minted ? credentialEnvKeys(missing) : [],
 	};
 }

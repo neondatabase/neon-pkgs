@@ -2955,6 +2955,44 @@ describe("the env of a deploy.after hook", () => {
 		expect(api.createCalls).toBe(1);
 	});
 
+	it("has the key in the process env when the pull is skipped", async () => {
+		const api = new StorageNeonApi();
+		await api.createCredential(PROJECT_ID, BRANCH_ID, {
+			name: "app",
+			scopes: ["storage:read", "storage:write", "ai_gateway:invoke"],
+			principalType: "user",
+		});
+		vi.stubEnv("AWS_ACCESS_KEY_ID", "cred-fake-0001");
+		vi.stubEnv("NEON_AI_GATEWAY_TOKEN", "nt_live_credfake0001_secret");
+		try {
+			await deploy(api, { envPull: false });
+		} finally {
+			vi.unstubAllEnvs();
+		}
+
+		expect(hookEnvs[0]?.storage?.accessKeyId).toBe("cred-fake-0001");
+		expect(api.createCalls).toBe(1);
+	});
+
+	it.each([
+		["storage", "Default object storage credential"],
+		["aiGateway", "Default AI gateway credential"],
+	] as const)("gets nothing for %s when its credential fails and one is created for the other service", async (service, name) => {
+		const api = new DefaultCredsNeonApi();
+		const failing = api.credentials.find((c) => c.name === name);
+		api.credentials.splice(0, 2, ...(failing ? [failing] : []));
+		api.revealCredential = async () => {
+			throw new PlatformError(ErrorCode.ServerError, "HTTP 503");
+		};
+
+		await deploy(api, { envPull: false });
+
+		const other = service === "storage" ? "aiGateway" : "storage";
+		expect(hookEnvs[0]).not.toHaveProperty(service);
+		expect(hookEnvs[0]).toHaveProperty(other);
+		expect(api.createCalls).toBe(1);
+	});
+
 	it("leaves a shell hook without another branch's variables when credentials cannot be read", async () => {
 		const api = new StorageNeonApi();
 		api.listCredentials = async () => {

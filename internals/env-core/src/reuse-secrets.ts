@@ -61,7 +61,7 @@ export interface ReusedBranchEnv {
  * const { vars, credential } = await fetchEnvReusingSecrets(config, {
  *     projectId,
  *     branch: "main",
- *     env: { ...process.env, ...readEnvFile(".env") },
+ *     env: withEnvFile(process.env, readEnvFile(".env")),
  * });
  * console.log(`changed: ${credential.fresh.join(", ")}`);
  * ```
