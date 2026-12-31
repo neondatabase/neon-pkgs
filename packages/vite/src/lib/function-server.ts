@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { ServerOptions } from "node:https";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -53,6 +53,11 @@ export class FunctionServer {
 	readonly #listeners: Server[] = [];
 	readonly #sockets = new Set<Socket>();
 	#outDir = "";
+	/** The files of the last bundle that built, or nothing before one did. */
+	#inputs: Set<string> | undefined;
+	/** Settles when the builds that `changed` asked for have run. */
+	#rebuilt: Promise<void> = Promise.resolve();
+	#rebuildQueued = false;
 
 	constructor(
 		readonly fn: ResolvedFunctionConfig,
@@ -115,27 +120,36 @@ export class FunctionServer {
 			external: externalPackages.map(({ name }) => name),
 			format: "esm",
 			logLevel: "silent",
+			metafile: true,
 			outfile: join(this.#outDir, "index.mjs"),
 			platform: "node",
 			plugins: [
 				{
 					name: "neon-restart",
 					setup: ({ onEnd }) => {
-						onEnd(async ({ errors, outputFiles = [] }) => {
-							// The last working version keeps running while the code does not build.
-							if (errors.length > 0) this.#report(errors);
-							else {
-								const files = outputFiles.map(
-									({ contents, path }) =>
-										[basename(path), contents] as const,
-								);
-								await this.#update(
-									Object.fromEntries(files),
-									variables,
-								);
-							}
-							onFirstBuild();
-						});
+						onEnd(
+							async ({ errors, metafile, outputFiles = [] }) => {
+								// The last working version keeps running while the code does not build.
+								if (errors.length > 0) this.#report(errors);
+								else {
+									// esbuild names them relative to the working directory.
+									this.#inputs = new Set(
+										Object.keys(metafile?.inputs ?? {}).map(
+											(input) => resolve(input),
+										),
+									);
+									const files = outputFiles.map(
+										({ contents, path }) =>
+											[basename(path), contents] as const,
+									);
+									await this.#update(
+										Object.fromEntries(files),
+										variables,
+									);
+								}
+								onFirstBuild();
+							},
+						);
 					},
 				},
 			],
@@ -145,6 +159,28 @@ export class FunctionServer {
 		await this.#build.watch();
 		await firstBuild;
 		await this.#started();
+	}
+
+	/**
+	 * Builds again when Vite's watcher reports a file of the last bundle. esbuild's own watch
+	 * mode checks a few files at a time and can take two seconds to notice an edit, so it is
+	 * left for the files that Vite does not watch. Edits during a build start one more.
+	 */
+	changed(path: string): Promise<void> {
+		const build = this.#build;
+		if (!build || this.#closed || !this.#inputs?.has(resolve(path))) {
+			return this.#rebuilt;
+		}
+		if (!this.#rebuildQueued) {
+			this.#rebuildQueued = true;
+			this.#rebuilt = this.#rebuilt.then(async () => {
+				// Before the build reads the files, so that an edit during it queues another.
+				this.#rebuildQueued = false;
+				// The plugin reports a build that fails, and a closed one runs nothing.
+				await build.rebuild().catch(() => {});
+			});
+		}
+		return this.#rebuilt;
 	}
 
 	/** Waits for the first run, unless the code never finishes loading. */
@@ -167,6 +203,7 @@ export class FunctionServer {
 		for (const listener of this.#listeners) listener.close();
 		for (const socket of this.#sockets) socket.destroy();
 		await this.#build?.dispose();
+		await this.#rebuilt;
 		// First, because a Function that is still loading has no socket yet.
 		await stop(this.#child);
 		await this.#socketPath;
@@ -186,7 +223,7 @@ export class FunctionServer {
 			hash.update(name).update(contents);
 		}
 		const version = hash.digest("hex");
-		if (version === this.#version) return;
+		if (this.#closed || version === this.#version) return;
 		this.#version = version;
 
 		await rm(this.#outDir, { force: true, recursive: true });
@@ -244,9 +281,14 @@ export class FunctionServer {
 	async #newestSocketPath(): Promise<string | undefined> {
 		await this.#firstRun;
 		for (;;) {
+			// A request sent just after an edit waits for the build that the edit started.
+			const rebuilt = this.#rebuilt;
+			await rebuilt;
 			const current = this.#socketPath;
 			const path = await current;
-			if (current === this.#socketPath) return path;
+			if (rebuilt === this.#rebuilt && current === this.#socketPath) {
+				return path;
+			}
 		}
 	}
 

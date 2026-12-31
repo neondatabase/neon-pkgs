@@ -4,6 +4,7 @@ import { rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { type NeonOptions, neon } from "@neon/vite";
 import { createServer } from "vite";
 import { expect, onTestFinished, test, vi } from "vitest";
@@ -109,6 +110,54 @@ test("editing server code restarts its Function, and a syntax error keeps the la
 		async () => expect(await greeting()).toBe("bye, Ana"),
 		10_000,
 	);
+	expect(await json(client.functionUrl("chat"))).toMatchObject({ pid });
+});
+
+test("a request sent as soon as Vite sees an edit gets the new code, after edits in a row too", async () => {
+	const root = await copyFixture();
+	const { client, server } = await startApp(root);
+	const api = client.functionUrl("api");
+	const { pid } = await json(client.functionUrl("chat"));
+	const path = join(root, "server/greeting.ts");
+	// Linux watches each directory on its own, and later than the one that startApp waits for.
+	await vi.waitFor(() =>
+		expect(server.watcher.getWatched()[join(root, "server")]).toContain(
+			"greeting.ts",
+		),
+	);
+	// Listens after the plugin, which starts the build on the same event.
+	const edit = async (text: string) => {
+		let onEvent: (event: string, file: string) => void = () => {};
+		const seen = new Promise<void>((resolve) => {
+			onEvent = (_, file) => file === path && resolve();
+		});
+		const timeout = new AbortController();
+		const missing = delay(10_000, undefined, {
+			signal: timeout.signal,
+		}).then(
+			() => {
+				throw new Error(`Vite reported no change of ${path}`);
+			},
+			() => {},
+		);
+		server.watcher.on("all", onEvent);
+		try {
+			await writeFile(path, text);
+			await Promise.race([seen, missing]);
+		} finally {
+			timeout.abort();
+			server.watcher.off("all", onEvent);
+		}
+	};
+
+	await edit('export const greeting = "bye";');
+	expect((await json(`${api}/environment`)).greeting).toBe("bye, Ana");
+	await edit('export const greeting = "one";');
+	// The watcher drops a change of a file within 50 ms of the last one. Often still during the build.
+	await delay(100);
+	await edit('export const greeting = "two";');
+	expect((await json(`${api}/environment`)).greeting).toBe("two, Ana");
+	// Only the Function that imports the file starts again.
 	expect(await json(client.functionUrl("chat"))).toMatchObject({ pid });
 });
 

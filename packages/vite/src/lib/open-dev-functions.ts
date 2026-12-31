@@ -17,6 +17,8 @@ export interface DevFunctions {
 	/** The same for a server on this computer, which may not trust the certificate. */
 	serverOrigins: Record<string, string>;
 	start: (appOrigin: string) => Promise<void>;
+	/** Builds the Functions whose last bundle has the file at `path` again. */
+	changed: (path: string) => Promise<void>;
 	close: () => Promise<void>;
 }
 
@@ -101,6 +103,9 @@ export async function openDevFunctions(
 			]),
 		),
 		close,
+		async changed(path) {
+			await Promise.all(servers.map((server) => server.changed(path)));
+		},
 		async start(appOrigin) {
 			await Promise.all(
 				servers.map((server) =>

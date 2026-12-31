@@ -219,7 +219,9 @@ export function neon({
 				// The watcher also reports files that were written just before the server started.
 				if (paths.includes(path) && readFile(path) !== files[path]) {
 					void server.restart();
+					return;
 				}
+				void functions.changed(path);
 			});
 
 			if (config.appType !== "spa" || !hasFrontend(project)) return;
