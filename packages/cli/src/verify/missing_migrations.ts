@@ -201,14 +201,14 @@ const namesByTime = (journal: string | undefined): Map<number, string> => {
 	}
 };
 
-const folderName = (cwd: string, dir: string): string =>
+export const folderName = (cwd: string, dir: string): string =>
 	`${relative(cwd, dir) || "."}/`;
 
 const PARTS = "its .sql file, its snapshot and its entry in meta/_journal.json";
 const PARTS_OF_SEVERAL =
 	"their .sql files, their snapshots and their entries in meta/_journal.json";
 
-const partsOf = ({ length }: readonly unknown[]): string =>
+export const partsOf = ({ length }: readonly unknown[]): string =>
 	length === 1 ? PARTS : PARTS_OF_SEVERAL;
 
 export const removedReason = (
