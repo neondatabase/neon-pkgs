@@ -1188,19 +1188,16 @@ const printDoneSummary = (input: {
 	const setup = experimentalEnabled()
 		? formatScriptCommand(input.pm, input.targetDir, "setup")
 		: undefined;
-	// The setup changes the linked branch, and so does the app that runs after it.
-	const newBranch = "my-feature --create";
 	if (input.suggestLink) {
-		next.push(
-			`${getCliName()} link${setup ? ` --branch ${newBranch}` : ""}`,
-		);
+		next.push(`${getCliName()} link`);
 	}
 	if (input.envPullPending) {
 		next.push(`${getCliName()} env pull`);
 	}
 	if (setup) {
-		if (input.onDefaultBranch) {
-			next.push(`${getCliName()} checkout ${newBranch}`);
+		// The setup changes the linked branch, and so does the app that runs after it.
+		if (input.onDefaultBranch || input.suggestLink) {
+			next.push(`${getCliName()} checkout my-feature --create`);
 		}
 		// It prepares what a deploy needs, and the README covers the deploy.
 		next.push(setup);

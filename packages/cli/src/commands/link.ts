@@ -45,6 +45,7 @@ import { getCliName, quoteFlagValue } from "../utils/cli_name.js";
 import {
 	listAllProjectBranches,
 	type ResolvedBranchRef,
+	refOfListed,
 } from "../utils/enrichers.js";
 import { looksLikeBranchId } from "../utils/formats.js";
 import { helpEpilogue } from "../utils/help_text.js";
@@ -881,17 +882,15 @@ type BranchResolution = {
 const pinnedRef = (branch: {
 	id: string;
 	name?: string;
-	default?: boolean;
 }): ResolvedBranchRef => ({
 	branchId: branch.id,
 	branchName: branch.name ?? branch.id,
 	usedDefault: false,
-	...(branch.default === undefined ? {} : { isDefault: branch.default }),
 });
 
 const resolution = (branch: Branch): BranchResolution => ({
 	branch: branchPersistValue(branch),
-	ref: pinnedRef(branch),
+	ref: refOfListed(branch),
 });
 
 /**
