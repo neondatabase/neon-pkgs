@@ -937,12 +937,12 @@ async function reconcileFunction(
 		);
 		return synthesizeAppliedChange(step);
 	}
+	const running = remote && completedDeployment(remote);
 	if (
 		previous &&
 		hash &&
-		remote?.activeDeploymentId !== undefined &&
-		previous ===
-			deploymentDigest(fn, hash, remote.id, remote.activeDeploymentId)
+		running &&
+		previous === deploymentDigest(fn, hash, remote.id, running)
 	) {
 		return {
 			kind: "service",
@@ -991,7 +991,7 @@ async function reconcileFunction(
 		await recordDeployment(
 			cacheDir,
 			fn.slug,
-			deploymentDigest(fn, hash, named.id, deployment.id),
+			deploymentDigest(fn, hash, named.id, deployment),
 			ctx.warnings,
 		);
 	}
@@ -1709,12 +1709,13 @@ async function finalizeFunctions(args: {
 		for (const { slug } of skipped) {
 			const previous = functions.get(slug);
 			const current = latest.get(slug);
+			const running = previous && completedDeployment(previous);
 			if (
 				!current ||
-				!previous ||
+				!running ||
 				current.id !== previous.id ||
 				current.name !== previous.name ||
-				completedDeployment(current) !== previous.activeDeploymentId
+				!isSameDeployment(completedDeployment(current), running)
 			) {
 				throw new PlatformError(
 					ErrorCode.Conflict,

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
+	NeonFunctionDeploymentSnapshot,
 	NeonFunctionSnapshot,
 	ResolvedFunctionConfig,
 } from "@neon/config";
@@ -38,12 +39,13 @@ export function bundleDigest(
 }
 
 // Neon returns deployment versions, but neither bundle hashes nor secret values.
-// A recreated slug can reuse a version number, so the function ID matters too.
+// A deleted and recreated function has the same ID (its slug) and starts again at version 1,
+// so only the creation time tells its deployment apart from the recorded one.
 export function deploymentDigest(
 	fn: ResolvedFunctionConfig,
 	bundleHash: string,
 	functionId: string,
-	version: number,
+	deployment: NeonFunctionDeploymentSnapshot,
 ): string {
 	// A type change must reach the API even when the value is unchanged. Neon accepts
 	// config to secret and rejects the reverse with secret_reclassified.
@@ -56,16 +58,25 @@ export function deploymentDigest(
 		]);
 	return createHash("sha256")
 		.update(
-			JSON.stringify([functionId, version, fn.runtime, env, bundleHash]),
+			JSON.stringify([
+				functionId,
+				deployment.id,
+				deployment.createdAt,
+				fn.runtime,
+				env,
+				bundleHash,
+			]),
 		)
 		.digest("hex");
 }
 
+/** The running deployment, when no newer one is building or failed and it can be identified. */
 export function completedDeployment(fn: NeonFunctionSnapshot) {
 	const current = fn.currentDeployment;
 	return current?.status === "completed" &&
-		current.id === fn.activeDeploymentId
-		? current.id
+		current.id === fn.activeDeploymentId &&
+		current.createdAt !== undefined
+		? current
 		: undefined;
 }
 

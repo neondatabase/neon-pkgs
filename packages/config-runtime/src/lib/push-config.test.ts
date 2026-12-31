@@ -2184,6 +2184,7 @@ describe("pushConfig", () => {
 			"redeploy",
 			"rename",
 			"replacement",
+			"recreation",
 			"pending build",
 		])("rejects a stale cache hit after %s during an earlier build", async (change) => {
 			const { options } = setup();
@@ -2231,6 +2232,27 @@ describe("pushConfig", () => {
 								...fn,
 								id: "replacement",
 							});
+						if (change === "recreation") {
+							await api.deployBranchFunction(
+								projectId,
+								branchId,
+								"app",
+								{
+									bundle: zipSync({
+										"index.mjs":
+											Buffer.from("export default {}"),
+									}),
+									runtime: "nodejs24",
+									environment: {},
+								},
+							);
+							await api.updateBranchFunction(
+								projectId,
+								branchId,
+								"app",
+								{ name: "App" },
+							);
+						}
 						if (change === "pending build")
 							api.seedFunction(projectId, branchId, {
 								...fn,
@@ -2246,6 +2268,37 @@ describe("pushConfig", () => {
 				code: ErrorCode.Conflict,
 				message: expect.stringContaining('"app"'),
 			});
+		});
+
+		test("deploys again when someone else deleted and redeployed the function under the same name", async () => {
+			const { options, policy, dependency } = setup();
+			const { api, projectId, branchId } = options;
+			const deployed = () =>
+				api.getBranchFunction(projectId, branchId, "report");
+			await apply(policy(), options);
+			const mine = await deployed();
+
+			await api.deleteBranchFunction(projectId, branchId, "report");
+			writeFileSync(dependency, `export default "teammate";`);
+			await apply(policy(), {
+				...options,
+				functionCacheDir: join(options.functionCacheDir, "teammate"),
+			});
+			expect(await deployed()).toMatchObject({
+				id: mine.id,
+				name: mine.name,
+				activeDeploymentId: mine.activeDeploymentId,
+			});
+
+			writeFileSync(dependency, `export default "one";`);
+			for (const run of [plan, apply]) {
+				expect((await run(policy(), options)).applied).toContainEqual(
+					expect.objectContaining({
+						identifier: "function:report",
+						action: "update",
+					}),
+				);
+			}
 		});
 
 		test("does not cache an upload when the slug is recreated before its name is set", async () => {

@@ -1212,7 +1212,8 @@ export class FakeNeonApi implements NeonApi {
 			// create endpoint — so the fake mirrors that by materializing the function
 			// here instead of throwing. The deploy carries no name, so it defaults to slug.
 			fn = {
-				id: this.allocateId("fn"),
+				// Neon returns the slug as the ID, so a recreated function has the same ID.
+				id: slug,
 				slug,
 				name: slug,
 				invocationUrl: `https://${branchId}.fake.neon.tech/functions/${slug}`,
