@@ -95,8 +95,6 @@ export const formatPulledEnv = (
 	/** The cwd, or the neon.ts directory when the files come from `envFiles`. */
 	relativeTo: string,
 	branch?: ResolvedBranchRef,
-	/** ` --file <path>` when the pull had one, for the commands this names. */
-	fileFlag = "",
 ): string => {
 	const fresh = new Set(outcome.credential?.fresh ?? []);
 	const count = outcome.written.length;
@@ -144,8 +142,8 @@ export const formatPulledEnv = (
 		lines.push(
 			row(
 				"Not pulled",
-				`Object Storage, to keep the AWS_* variables already in ${files.map(pathOf).join(", ")}. ` +
-					`Use \`${getCliName()} env pull -s object-storage${fileFlag}\` to replace them.`,
+				`Object Storage, to keep the AWS_* keys already in ${files.map(pathOf).join(", ")}. ` +
+					`Use \`${getCliName()} env pull -s object-storage\` to replace them.`,
 			),
 		);
 	}

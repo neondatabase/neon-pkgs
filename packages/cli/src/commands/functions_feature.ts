@@ -23,8 +23,8 @@ import {
 	type runCommandWithDetail,
 	undeclaredPackages,
 } from "../utils/package_manager.js";
-import { shellQuote } from "../utils/shell_quote.js";
 import { writer } from "../writer.js";
+import { shellQuote } from "./config.js";
 import { displayPath } from "./env_output.js";
 
 export type OutputProps = Pick<CommonProps, "output">;

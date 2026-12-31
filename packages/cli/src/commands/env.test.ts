@@ -2343,52 +2343,7 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 			withheld: ["object-storage"],
 		});
 		expect(stripAnsi(logged)).toContain(
-			"Not pulled      Object Storage, to keep the AWS_* variables already in .env. Use `neon env pull -s object-storage` to replace them.",
-		);
-	});
-
-	it.each([
-		["an AWS profile", "AWS_PROFILE=work\nAWS_REGION=eu-west-1\n"],
-		[
-			"another provider's endpoint",
-			"AWS_ENDPOINT_URL_S3=https://acct.r2.cloudflarestorage.com\nAWS_REGION=auto\n",
-		],
-		[
-			"an AWS access key",
-			"AWS_ACCESS_KEY_ID=AKIAOWNKEY\nAWS_SECRET_ACCESS_KEY=own-secret\n",
-		],
-	])("leaves out object storage when the file has %s", async (_, aws) => {
-		const file = join(cwd, ".env");
-		for (const opts of [{ bundled: true }, { implyAiGateway: true }]) {
-			writeFileSync(file, aws);
-
-			const result = await pull(
-				baseProps(realtimeStorageApi(), cwd),
-				opts,
-			);
-
-			expect(readFileSync(file, "utf8")).toContain(aws);
-			expect(readEnvFile(file).NEON_REALTIME_SECRET).toBeDefined();
-			expect(result).toMatchObject({ withheld: ["object-storage"] });
-		}
-	});
-
-	it("names the --file target in the command that replaces the AWS_* variables", async () => {
-		mkdirSync(join(cwd, "my app"));
-		const file = join("my app", ".env.local");
-		writeFileSync(join(cwd, file), "AWS_PROFILE=work\n");
-		const props = { ...baseProps(realtimeStorageApi(), cwd), file };
-
-		const logged = await captureLog(async () => {
-			await pull(props, { implyAiGateway: true });
-		});
-
-		expect(logged).toContain(
-			"env pull -s object-storage --file 'my app/.env.local'`",
-		);
-		await pull({ ...props, services: ["object-storage"] });
-		expect(readEnvFile(join(cwd, file)).AWS_ENDPOINT_URL_S3).toBe(
-			`https://${BRANCH_ID}.storage.fake.neon.tech`,
+			"Not pulled      Object Storage, to keep the AWS_* keys already in .env. Use `neon env pull -s object-storage` to replace them.",
 		);
 	});
 
