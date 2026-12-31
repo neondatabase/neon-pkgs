@@ -31,6 +31,7 @@ import {
 	ENV_PULL_SERVICES,
 	type EnvPullKey,
 	envKeysForSelection,
+	ownedEnvServiceKeys,
 	serviceForEnvKey,
 	servicesForEnvKeys,
 } from "../env_services.js";
@@ -99,11 +100,11 @@ export type DevEnvContext = {
 	 */
 	optionalServices?: readonly NeonService[];
 	/**
-	 * Services whose variables the caller's file already has. When neon.ts omits one of them
-	 * and the branch still has it, it is resolved like a declared one, so the caller does not
-	 * prune it. A service that neon.ts sets to `false` is not.
+	 * Variables the caller's file already has. When neon.ts omits the service of one and the
+	 * branch still has it, the variable is resolved too, so the caller does not prune it. A
+	 * service that neon.ts sets to `false` is left out.
 	 */
-	servicesInUse?: readonly NeonService[];
+	keysInUse?: readonly EnvPullKey[];
 	/** Env pull needs function slugs even when their runtime secrets are unset. */
 	omitUnsetFunctionEnv?: boolean;
 	/**
@@ -375,20 +376,19 @@ const resolveClaimablePolicyEnv = async (
 	if (missing.length > 0) {
 		throwPolicyMissingOnBranch(missing.join(", "), branchId);
 	}
-	const { enabled } = await omittedServicesInUse(
+	const omitted = await omittedServicesInUse(
 		config,
 		{
 			...ctx,
-			servicesInUse: ctx.servicesInUse?.filter(
-				(service) => !isClaimableUnsupportedService(service),
-			),
+			keysInUse: dropClaimableUnsupported([], ctx.keysInUse ?? [])
+				.envKeys,
 		},
 		{ projectId, branchId },
 	);
 	return await resolveClaimableServicesSequentially(
 		ctx,
-		["postgres", ...declared, ...enabled],
-		[],
+		["postgres", ...declared],
+		omitted.keys,
 	);
 };
 
@@ -445,7 +445,7 @@ const resolveClaimableNeonEnvVars = async (
  *      `neonctl deploy`, or with {@link DevEnvContext.skipUndeployed} resolve the rest.
  *      Function and trigger declarations are excluded from that check: local env does
  *      not depend on whether either is deployed. Otherwise `fetchEnv` evaluates the
- *      policy, plus the {@link DevEnvContext.servicesInUse} that it omits.
+ *      policy, plus the {@link DevEnvContext.keysInUse} whose service it omits.
  *   2. no `neon.ts`, but a project + branch are known -> `pullConfig` reads the
  *      branch's live state (Auth / Data API / Realtime enablement plus any object-storage
  *      buckets) into a config, then `fetchEnv` resolves what is actually enabled —
@@ -487,23 +487,29 @@ export const resolveNeonEnvVars = async (
 					"--project-id / --branch.",
 			);
 		}
-		const [undeployed, { enabled, skipped }] = await Promise.all([
+		const [undeployed, omitted] = await Promise.all([
 			undeployedResources(withoutEnvIndependentResources(config), ctx),
 			omittedServicesInUse(config, ctx, {
 				projectId: ctx.projectId,
 				branchId: ctx.branchId,
 			}),
 		]);
-		const incomplete = skipped.length > 0 ? { skipped } : {};
+		const incomplete =
+			omitted.skipped.length > 0 ? { skipped: omitted.skipped } : {};
 		if (undeployed.length === 0) {
 			const resolved = await fetchAndProject(
-				withServices(config, enabled),
+				withServices(config, omitted.enabled),
 				ctx,
-				// The credential behind a gateway token can also back Object Storage keys that
-				// this pull does not rewrite.
-				enabled.includes("ai-gateway")
-					? { revokeSuperseded: false }
-					: {},
+				{
+					omitKeys: ownedEnvServiceKeys(omitted.enabled).filter(
+						(key) => !omitted.keys.some((used) => used === key),
+					),
+					// The credential behind a gateway token can also back Object Storage keys
+					// that this pull does not rewrite.
+					...(omitted.enabled.includes("ai-gateway")
+						? { revokeSuperseded: false }
+						: {}),
+				},
 			);
 			return { ...resolved, ...incomplete };
 		}
@@ -518,9 +524,8 @@ export const resolveNeonEnvVars = async (
 				"postgres",
 				"functions",
 				...deployedDeclaredServices(config, undeployed),
-				...enabled,
 			],
-			[],
+			omitted.keys,
 		);
 		return { ...resolved, ...incomplete, undeployed };
 	}
@@ -584,20 +589,27 @@ export const resolveNeonEnvVars = async (
 type OmittableService = "auth" | "data-api" | "realtime" | "ai-gateway";
 
 /**
- * The {@link DevEnvContext.servicesInUse} that neon.ts omits and the branch has. Object
- * storage is not among them: a pull that does not resolve it leaves its `AWS_*` lines alone.
+ * The services behind {@link DevEnvContext.keysInUse} that neon.ts omits and the branch has,
+ * with those `keys`. Object storage is not among them: a pull that does not resolve it leaves
+ * its `AWS_*` lines alone.
  * Reads one service at a time, because Claimable Neon does not complete concurrent reads.
  */
 const omittedServicesInUse = async (
 	config: Config,
 	ctx: DevEnvContext,
 	branch: { projectId: string; branchId: string },
-): Promise<{ enabled: OmittableService[]; skipped: NeonService[] }> => {
+): Promise<{
+	enabled: OmittableService[];
+	keys: EnvPullKey[];
+	skipped: NeonService[];
+}> => {
+	const keysInUse = ctx.keysInUse ?? [];
+	const inUse = servicesForEnvKeys(keysInUse);
 	const enabled: OmittableService[] = [];
 	const skipped: NeonService[] = [];
 	const { projectId, branchId } = branch;
 	const omitted = (service: OmittableService, declared: unknown): boolean =>
-		declared === undefined && ctx.servicesInUse?.includes(service) === true;
+		declared === undefined && inUse.includes(service);
 
 	if (
 		omitted("auth", config.auth) &&
@@ -627,7 +639,13 @@ const omittedServicesInUse = async (
 			skipped.push("ai-gateway");
 		}
 	}
-	return { enabled, skipped };
+	return {
+		enabled,
+		keys: keysInUse.filter((key) =>
+			enabled.some((service) => service === serviceForEnvKey(key)),
+		),
+		skipped,
+	};
 };
 
 const withServices = (
@@ -1231,6 +1249,7 @@ const fetchAndProject = async (
 	ctx: DevEnvContext,
 	opts: {
 		keys?: readonly string[];
+		omitKeys?: readonly string[];
 		revokeSuperseded?: boolean;
 		resolvedBranch?: NeonBranchSnapshot;
 	} = {},
@@ -1243,6 +1262,7 @@ const fetchAndProject = async (
 		...(ctx.roleName ? { roleName: ctx.roleName } : {}),
 		...(ctx.databaseName ? { databaseName: ctx.databaseName } : {}),
 		...(opts.keys ? { keys: opts.keys } : {}),
+		...(opts.omitKeys ? { omitKeys: opts.omitKeys } : {}),
 		...(opts.revokeSuperseded === false ? { revokeSuperseded: false } : {}),
 		...(opts.resolvedBranch ? { resolvedBranch: opts.resolvedBranch } : {}),
 		// Deployed functions get NEON_FUNCTION_HOST_SUFFIX whether or not neon.ts declares

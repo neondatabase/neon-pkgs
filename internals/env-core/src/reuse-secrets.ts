@@ -114,6 +114,8 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		 * Credential verification and minting are scoped to this same selection.
 		 */
 		keys?: readonly string[];
+		/** Vars the policy enables that the caller does not want. For a call without `keys`. */
+		omitKeys?: readonly string[];
 		/**
 		 * Revoke the credential a freshly-minted one supersedes. Defaults to `true`.
 		 *
@@ -135,6 +137,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	const {
 		env: source = process.env,
 		keys: requestedKeys,
+		omitKeys = [],
 		revokeSuperseded = true,
 		resolvedBranch,
 		...fetchOptions
@@ -147,7 +150,9 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		resolvedBranch,
 	);
 
-	const allPolicyKeys = policyEnvKeys(desired);
+	const allPolicyKeys = policyEnvKeys(desired).filter(
+		(key) => !omitKeys.includes(key),
+	);
 	const requested = requestedKeys ? new Set(requestedKeys) : null;
 	const selectedPolicyKeys =
 		requested === null
@@ -179,7 +184,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	if (secretKeys.length === 0) {
 		const fetched = await fetchEnvKeysState(
 			config,
-			fetchOptions,
+			{ ...fetchOptions, omitKeys },
 			requested === null ? null : selectedPolicyKeys,
 			{ branch, desired },
 		);
@@ -249,9 +254,8 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		{
 			...fetchOptions,
 			api,
-			...(keptSecretKeys.length > 0 && requested === null
-				? { omitKeys: keptSecretKeys }
-				: {}),
+			omitKeys:
+				requested === null ? [...omitKeys, ...keptSecretKeys] : [],
 		},
 		fetchKeys,
 		// The branch this call verified credentials against, even if `options.branch` was a

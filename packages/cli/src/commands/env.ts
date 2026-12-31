@@ -31,7 +31,6 @@ import {
 	isLegacyFunctionBaseUrlKey,
 	ownedEnvServiceKeys,
 	parseEnvPullKeys,
-	servicesForEnvKeys,
 } from "../env_services.js";
 import { log } from "../log.js";
 import {
@@ -450,10 +449,8 @@ export const pull = async (
 			? { optionalServices: props.optionalServices }
 			: {}),
 		secretServices: implicitSecretServices(existingEnv, opts),
-		servicesInUse: servicesForEnvKeys(
-			NEON_OWNED_ENV_KEYS.filter((key) =>
-				targets.some((target) => target.env[key]),
-			),
+		keysInUse: NEON_OWNED_ENV_KEYS.filter((key) =>
+			targets.some((target) => target.env[key]),
 		),
 		...(props.envKeys !== undefined ? { envKeys: props.envKeys } : {}),
 		...(opts.implyAiGateway ? { implyAiGateway: true } : {}),
@@ -491,7 +488,7 @@ export const pull = async (
 	const savedAuthUrls = unreported.includes(authUrlKey)
 		? authUrlsFor(
 				targets.map((target) => target.env),
-				neonVars[NEON_ENV_VAR_KEYS.auth.jwksUrl],
+				{ branchId, jwksUrl: neonVars[NEON_ENV_VAR_KEYS.auth.jwksUrl] },
 			)
 		: undefined;
 
@@ -663,22 +660,28 @@ const layerTargetEnvs = (
 
 /**
  * The Auth URL to write to each file when the API reports none, as for older integrations:
- * the file's own, else another file's. A URL next to another integration's JWKS URL belongs
- * to another branch and is not reused. `undefined` when no file has a URL.
+ * a saved one that the live JWKS URL is under, else the file's own, unless the JWKS URL or
+ * branch id next to it is another branch's. `undefined` when no file has a URL.
  */
 const authUrlsFor = (
 	envs: readonly Record<string, string>[],
-	liveJwksUrl: string | undefined,
+	live: { branchId: string; jwksUrl: string | undefined },
 ): (string | undefined)[] | undefined => {
 	const { baseUrl, jwksUrl } = NEON_ENV_VAR_KEYS.auth;
 	if (envs.every((env) => !env[baseUrl])) return undefined;
-	const own = envs.map((env) =>
-		env[jwksUrl] && liveJwksUrl && env[jwksUrl] !== liveJwksUrl
-			? undefined
-			: env[baseUrl] || undefined,
-	);
-	const fallback = own.find((url) => url !== undefined);
-	return own.map((url) => url ?? fallback);
+	const matching = envs
+		.map((env) => env[baseUrl])
+		.find((url) => url && live.jwksUrl?.startsWith(`${url}/`));
+	if (matching) return envs.map(() => matching);
+	return envs.map((env) => {
+		const savedJwksUrl = env[jwksUrl];
+		const savedBranch = env[NEON_ENV_VAR_KEYS.branch.id];
+		const savedForOther =
+			savedJwksUrl && live.jwksUrl
+				? savedJwksUrl !== live.jwksUrl
+				: savedBranch && savedBranch !== live.branchId;
+		return savedForOther ? undefined : env[baseUrl];
+	});
 };
 
 /**
