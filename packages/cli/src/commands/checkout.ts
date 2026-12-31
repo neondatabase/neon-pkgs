@@ -99,7 +99,8 @@ export const builder = (argv: yargs.Argv) =>
 					"Create the named branch if it does not exist, then check it out. " +
 					"New branches start from the parent set in neon.ts, else the project's default branch. " +
 					"neon.ts is applied to a new branch, including its Functions. While none of the variables they require is set, " +
-					"and without --env, they are left out with a warning. " +
+					"and without --env, they are left out with a warning, as they are when they require a variable that " +
+					"only the new branch provides, such as DATABASE_URL. " +
 					"An existing branch is checked out unchanged.",
 				type: "boolean",
 				default: false,
@@ -628,14 +629,14 @@ const resolveProjectId = async (props: CheckoutProps): Promise<string> => {
 		);
 	}
 
-	await linkContextFile({
+	const result = await linkContextFile({
 		...props,
 		yes: false,
 		clear: false,
 		checks: true,
 	});
 
-	const linked = readContextFile(props.contextFile);
+	const linked = result?.unpinned ?? readContextFile(props.contextFile);
 	if (!linked.projectId) {
 		throw new Error(
 			`Linking did not produce a project id. Re-run \`${getCliName()} checkout\` once the directory is linked.`,
