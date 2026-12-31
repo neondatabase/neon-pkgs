@@ -2141,14 +2141,21 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 			]);
 		});
 
-		it("removes it when that database has no Data API on the branch", async () => {
-			expect(
-				await urlsAfterPull(
+		it("removes it when that database has no Data API on the branch, and does not add another's later", async () => {
+			const pullTwice = async (saved: readonly string[]) => {
+				const urls = await urlsAfterPull(
 					["app", "neondb"],
 					["neondb"],
-					[line(urlOf("app"))],
-				),
-			).toEqual([undefined]);
+					saved,
+				);
+				return urls.map((url) => (url ? line(url) : ""));
+			};
+			const first = await pullTwice([
+				line(urlOf("app")),
+				line(urlOf("neondb")),
+			]);
+			expect(first).toEqual(["", line(urlOf("neondb"))]);
+			expect(await pullTwice(first)).toEqual(first);
 		});
 
 		it("fills an empty value for neondb or the only database", async () => {
