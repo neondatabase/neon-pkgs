@@ -401,7 +401,7 @@ const resolveClaimablePolicyEnv = async (
 		{ projectId, branchId },
 	);
 	const resolved = await resolveClaimableServicesSequentially(
-		ctx,
+		{ ...ctx, optionalServices: omitted.enabled },
 		["postgres", ...declared],
 		omitted.keys,
 	);
@@ -540,14 +540,14 @@ export const resolveNeonEnvVars = async (
 		// Functions are always selected because the full policy pull always writes the
 		// function host suffix, and the caller prunes what this resolve does not return.
 		const resolved = await resolveSelectedServices(
-			ctx,
+			// Any of them can be turned off since it was read.
+			{ ...ctx, optionalServices: omitted.enabled },
 			[
 				"postgres",
 				"functions",
 				...deployedDeclaredServices(config, undeployed),
 			],
 			omitted.keys,
-			{ realtimeOptional: omitted.enabled.includes("realtime") },
 		);
 		return { ...withOmitted(resolved), undeployed };
 	}
@@ -805,7 +805,6 @@ const resolveSelectedServices = async (
 	ctx: DevEnvContext,
 	directServices: readonly NeonService[],
 	envKeys: readonly EnvPullKey[],
-	opts: { realtimeOptional?: boolean } = {},
 ): Promise<ResolvedNeonEnvVars> => {
 	const { projectId, branchId } = ctx;
 	if (!projectId || !branchId) {
@@ -895,7 +894,7 @@ const resolveSelectedServices = async (
 	// persisted secrets name may also back a service it is not resolving. See
 	// `fetchEnvReusingSecrets`'s `revokeSuperseded`.
 	const resolved = await fetchAndProject(config, ctx, {
-		...opts,
+		realtimeOptional: optional.includes("realtime"),
 		keys: selectedKeys,
 		revokeSuperseded: false,
 	});

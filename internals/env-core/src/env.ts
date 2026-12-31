@@ -808,7 +808,8 @@ async function resolveRealtimeEnv(args: {
 		}
 
 		if (resolvedEnv === undefined) {
-			if (Date.now() >= deadline) {
+			const remainingMs = deadline - Date.now();
+			if (remainingMs <= 0) {
 				throw new PlatformError(
 					ErrorCode.ServerError,
 					`Timed out waiting for a Realtime change on branch ${args.branch.name} (${args.branch.id}). It may still be in progress.`,
@@ -816,7 +817,10 @@ async function resolveRealtimeEnv(args: {
 				);
 			}
 			await new Promise((resolve) =>
-				setTimeout(resolve, REALTIME_POLL_INTERVAL_MS),
+				setTimeout(
+					resolve,
+					Math.min(REALTIME_POLL_INTERVAL_MS, remainingMs),
+				),
 			);
 		}
 	}

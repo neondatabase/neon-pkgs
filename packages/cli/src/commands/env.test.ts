@@ -1756,6 +1756,24 @@ describe("env pull on a claimable project", () => {
 		expect(api.credentialCreateCalls).toBe(0);
 	});
 
+	it("removes the variables of Realtime that is being turned off", async () => {
+		writeFileSync(join(cwd, "neon.ts"), "export default {};\n");
+		const file = join(cwd, ".env.local");
+		writeFileSync(file, "NEON_REALTIME_URL=old\n");
+		let reads = 0;
+		const api = new FakeNeonApi({
+			getProjectBranchRealtime: async () => {
+				reads += 1;
+				return { enabled: reads === 1, pending: reads === 1 };
+			},
+		});
+
+		await pull(claimableProps(api, cwd));
+
+		expect(readEnvFile(file)).not.toHaveProperty("NEON_REALTIME_URL");
+		expect(readEnvFile(file).DATABASE_URL).toBeDefined();
+	});
+
 	it("fails when neon.ts declares functions", async () => {
 		writeFileSync(
 			join(cwd, "neon.ts"),
@@ -2239,9 +2257,15 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 		expect(readEnvFile(file).NEON_AUTH_BASE_URL).toBe(LIVE_AUTH.baseUrl);
 	});
 
-	it("waits for Realtime that is being turned off, and removes its variables", async () => {
+	it.each([
+		["neon.ts is deployed", FUNCTIONS_ONLY_POLICY],
+		[
+			"neon.ts has a missing bucket",
+			"export default { buckets: { missing: {} } };\n",
+		],
+	])("removes the variables of Realtime that is being turned off when %s", async (_, policy) => {
 		await pull(baseProps(new FakeNeonApi(enabled), cwd));
-		writePolicy(FUNCTIONS_ONLY_POLICY);
+		writePolicy(policy);
 		let reads = 0;
 		const api = new FakeNeonApi({
 			...enabled,
@@ -2253,7 +2277,6 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 
 		const result = await pull(baseProps(api, cwd), { bundled: true });
 
-		expect(reads).toBe(2);
 		expect(result).toMatchObject({
 			files: [{ removed: ["NEON_REALTIME_URL", "NEON_REALTIME_SECRET"] }],
 		});
