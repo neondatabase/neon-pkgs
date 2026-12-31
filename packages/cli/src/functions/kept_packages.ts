@@ -1,5 +1,5 @@
-import coerce from "semver/functions/coerce.js";
 import lt from "semver/functions/lt.js";
+import valid from "semver/functions/valid.js";
 import {
 	declaredRange,
 	installedVersion,
@@ -11,6 +11,8 @@ export type KeptPackage = {
 	/** The installed version, or the range in package.json when it isn't installed. */
 	version: string;
 	pinned: string;
+	isInstalled: boolean;
+	/** The installed version is older than the pin. */
 	isOlder: boolean;
 };
 
@@ -23,9 +25,15 @@ export const keptPackages = (
 		const { name, pinned } = splitPin(pin);
 		const range = declaredRange(dir, name);
 		if (range === undefined) return [];
-		const version = installedVersion(dir, name) ?? range;
-		// Not every range has a version, such as `workspace:*`.
-		const comparable = coerce(version, { includePrerelease: true });
-		const isOlder = comparable !== null && lt(comparable, pinned);
-		return { name, version, pinned, isOlder };
+		const installed = installedVersion(dir, name);
+		return {
+			name,
+			version: installed ?? range,
+			pinned,
+			isInstalled: installed !== undefined,
+			isOlder:
+				installed !== undefined &&
+				valid(installed) !== null &&
+				lt(installed, pinned),
+		};
 	});

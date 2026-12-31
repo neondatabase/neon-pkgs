@@ -458,9 +458,27 @@ describe("functions new", () => {
 		expect(read("package.json")).toBe(manifest);
 		expect(result.dependencies).toEqual([]);
 		expect(result.nextSteps.join()).not.toContain("mailer-sdk");
+		expect(result.next.some((step) => / install$/.test(step))).toBe(
+			installed === undefined,
+		);
 		expect(formatNewFunctionDone(result)).toContain(
 			`  Kept       ${kept}\n`,
 		);
+	});
+
+	it("keeps a package of the package.json that an install would change", async () => {
+		const app = join(workspace, "app");
+		mkdirSync(app);
+		writeFileSync(join(app, "neon.ts"), read("neon.ts"));
+		writeFileSync(
+			join(workspace, "package.json"),
+			JSON.stringify({ peerDependencies: { "mailer-sdk": "^9.0.0" } }),
+		);
+		const result = await run({ template: "mailer", cwd: app });
+		expect(result).toMatchObject({
+			dependencies: [],
+			kept: [{ name: "mailer-sdk", version: "^9.0.0" }],
+		});
 	});
 
 	it("keeps an older package too, and says how to upgrade it", async () => {

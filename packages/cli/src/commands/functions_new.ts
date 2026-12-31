@@ -50,8 +50,10 @@ import {
 } from "../utils/function_slug.js";
 import {
 	dependsOn,
+	formatInstallCommand,
 	formatScriptCommand,
 	installArgs,
+	manifestDir,
 	type PackageManager,
 	resolvePackageManager,
 	runCommandWithDetail,
@@ -442,8 +444,9 @@ export const scaffoldFromTemplate = async (
 		writeFileSync(envExample.path, envExample.contents);
 	}
 	// The app already runs on its own versions, and an exact pin would replace them.
-	const dependencies = undeclaredPackages(projectRoot, template.dependencies);
-	const kept = keptPackages(projectRoot, template.dependencies);
+	const installDir = manifestDir(projectRoot);
+	const dependencies = undeclaredPackages(installDir, template.dependencies);
+	const kept = keptPackages(installDir, template.dependencies);
 	const pm = resolvePackageManager(projectRoot);
 	const installHint = (packages: readonly string[], exact = false) =>
 		installCommandFrom(projectRoot, pm, packages, { exact });
@@ -546,6 +549,11 @@ export const scaffoldFromTemplate = async (
 			`Install the template's dependencies: \`${installHint(dependencies, true)}\``,
 		);
 		next.push(installHint(dependencies, true));
+	}
+	if (dependencies.length === 0 && kept.some((one) => !one.isInstalled)) {
+		const command = commandFrom(installDir, formatInstallCommand(pm));
+		nextSteps.push(`Install the project's packages: \`${command}\``);
+		next.push(command);
 	}
 	const older = kept.filter(({ isOlder }) => isOlder);
 	if (older.length > 0) {
