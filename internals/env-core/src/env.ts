@@ -1577,7 +1577,7 @@ async function mintBranchCredential(args: {
 	if (!args.create) {
 		throw new PlatformError(
 			ErrorCode.NotFound,
-			`Branch ${args.branchName} (${args.branchId}) has no credential for ${args.scopes.join(", ")} that can be read.`,
+			`Branch ${args.branchId} has no credential for ${args.scopes.join(", ")} that can be read.`,
 			{ details: { branchId: args.branchId } },
 		);
 	}

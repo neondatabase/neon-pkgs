@@ -91,6 +91,8 @@ export type EnvPullProps = BranchScopeProps & {
 	 * by walking cwd.
 	 */
 	config?: string;
+	/** `--profile`, which the commands printed for the user repeat. */
+	profile?: string;
 	/** Role for `DATABASE_URL` / `DATABASE_URL_UNPOOLED` (`--role-name`). Omit to auto-pick. */
 	roleName?: string;
 	/**
@@ -451,7 +453,7 @@ export const pull = async (
 		projectId: props.projectId,
 		branchId,
 		env: withEnvFile(process.env, existingEnv),
-		envFiles: targets.map((target) => target.env),
+		envFiles: [...targets.map((target) => target.env), process.env],
 		...(policy !== undefined ? { policy: policy?.config ?? null } : {}),
 		...(props.services !== undefined ? { services: props.services } : {}),
 		...(props.optionalServices !== undefined
@@ -599,6 +601,7 @@ export const pull = async (
 			commandLine("env pull -s object-storage", [
 				...(opts.bundled && isLinkedFromCwd ? [] : branchFlags),
 				["--file", isFoundFromCwd ? undefined : relative(cwd, target)],
+				["--profile", props.profile],
 			]),
 		),
 	);

@@ -4,6 +4,7 @@ import {
 	existsSync,
 	lstatSync,
 	readFileSync,
+	readlinkSync,
 	realpathSync,
 	statSync,
 	writeFileSync,
@@ -72,11 +73,9 @@ export const resolveEnvFileTargets = (
 ): { files: string[]; root?: string } => {
 	if (file !== undefined || listed === undefined) {
 		const target = resolveEnvFilePath(location, file);
-		const dir = dirname(target);
-		if (!existsSync(dir)) {
-			throw new Error(
-				`Cannot write ${target}: directory ${dir} does not exist.`,
-			);
+		const problem = envFileProblem(target);
+		if (problem !== undefined) {
+			throw new Error(`Cannot write ${target}: ${problem}.`);
 		}
 		return { files: [target] };
 	}
@@ -105,25 +104,31 @@ export const resolveEnvFileTargets = (
 	return { files, root };
 };
 
-const envFileProblem = (target: string, root: string): string | undefined => {
+/** `root` is the directory that the file has to stay inside. */
+const envFileProblem = (target: string, root?: string): string | undefined => {
 	const dir = dirname(target);
 	const dirStat = statSync(dir, { throwIfNoEntry: false });
 	if (dirStat === undefined) return `directory ${dir} does not exist`;
 	if (!dirStat.isDirectory()) return `${dir} is not a directory`;
 	const existing = existsSync(target);
 	if (!existing && lstatSync(target, { throwIfNoEntry: false })) {
-		return `${target} is a symlink to a missing file`;
+		// Writing through the link creates its target.
+		return root === undefined
+			? envFileProblem(resolve(dir, readlinkSync(target)))
+			: `${target} is a symlink to a missing file`;
 	}
-	// The schema checks the path as written; a symlink can still lead outside.
-	const realRoot = realpathSync(root);
-	const real = realpathSync(existing ? target : dir);
-	const fromRoot = relative(realRoot, real);
-	if (
-		fromRoot === ".." ||
-		fromRoot.startsWith(`..${sep}`) ||
-		isAbsolute(fromRoot)
-	) {
-		return `${existing ? target : dir} resolves to ${real}, outside ${realRoot}`;
+	if (root !== undefined) {
+		// The schema checks the path as written; a symlink can still lead outside.
+		const realRoot = realpathSync(root);
+		const real = realpathSync(existing ? target : dir);
+		const fromRoot = relative(realRoot, real);
+		if (
+			fromRoot === ".." ||
+			fromRoot.startsWith(`..${sep}`) ||
+			isAbsolute(fromRoot)
+		) {
+			return `${existing ? target : dir} resolves to ${real}, outside ${realRoot}`;
+		}
 	}
 	if (existing && statSync(target).isDirectory()) {
 		return `${target} is a directory`;

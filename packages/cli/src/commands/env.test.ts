@@ -2673,12 +2673,60 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 		);
 	});
 
-	it("creates no credential for a --file whose directory does not exist", async () => {
+	it.each([
+		["missing/.env", "does not exist"],
+		["package.json/.env", "is not a directory"],
+		["dangling/.env", "does not exist"],
+	])("creates no credential for --file %s, whose directory %s", async (file, problem) => {
+		writeFileSync(join(cwd, "package.json"), "{}");
+		mkdirSync(join(cwd, "dangling"));
+		symlinkSync(join(cwd, "gone", ".env"), join(cwd, "dangling", ".env"));
 		const api = new StorageNeonApi();
-		await expect(
-			pull({ ...baseProps(api, cwd), file: "missing/.env" }),
-		).rejects.toThrow(/Cannot write .*missing.* does not exist/);
+		await expect(pull({ ...baseProps(api, cwd), file })).rejects.toThrow(
+			problem,
+		);
 		expect(api.createCalls).toBe(0);
+	});
+
+	it("writes through a --file symlink whose target does not exist yet", async () => {
+		symlinkSync(".env.shared", join(cwd, ".env.link"));
+		await pull({
+			...baseProps(new StorageNeonApi(), cwd),
+			file: ".env.link",
+		});
+		expect(
+			readEnvFile(join(cwd, ".env.shared")).AWS_ACCESS_KEY_ID,
+		).toBeDefined();
+	});
+
+	it("uses the shell's key pair when the file has only its id and Neon can't show the secret", async () => {
+		const api = new StorageNeonApi();
+		await api.createCredential(PROJECT_ID, BRANCH_ID, {
+			name: "app",
+			scopes: ["storage:read", "storage:write"],
+			principalType: "user",
+		});
+		api.revealCredential = async () => {
+			throw new PlatformError(ErrorCode.Conflict, "secret unavailable");
+		};
+		const file = join(cwd, ".env.local");
+		writeFileSync(file, "AWS_ACCESS_KEY_ID=cred-fake-0001\n");
+		vi.stubEnv("AWS_ACCESS_KEY_ID", "cred-fake-0001");
+		vi.stubEnv("AWS_SECRET_ACCESS_KEY", "shell-secret");
+		try {
+			await pull({
+				...baseProps(api, cwd),
+				services: ["object-storage"],
+			});
+		} finally {
+			vi.unstubAllEnvs();
+		}
+
+		expect(readEnvFile(file)).toMatchObject({
+			AWS_ACCESS_KEY_ID: "cred-fake-0001",
+			AWS_SECRET_ACCESS_KEY: "shell-secret",
+		});
+		expect(api.createCalls).toBe(1);
 	});
 
 	it("fills empty AWS_* placeholders with object storage", async () => {

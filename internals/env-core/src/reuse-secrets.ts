@@ -75,7 +75,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		 * `.env` file, typically. Defaults to `process.env`.
 		 */
 		env?: NodeJS.ProcessEnv;
-		/** Env files whose credentials are tried after those of `env`, before any other. */
+		/** More env sources, whose credentials are tried after those of `env`, before any other. */
 		envFiles?: readonly NodeJS.ProcessEnv[];
 		/**
 		 * Resolve only these OS-level env vars. Omit for every key the policy enables.
