@@ -40,14 +40,16 @@ import {
 	servicesFlagValue,
 	servicesOption,
 } from "../neon_services.js";
+import { projectDir } from "../project.js";
 import type { BranchScopeProps } from "../types.js";
 import { warnAiGateway } from "../utils/ai_gateway_notice.js";
-import { getCliName } from "../utils/cli_name.js";
+import { commandFrom, getCliName } from "../utils/cli_name.js";
 import {
 	fillSingleProject,
 	type ResolvedBranchRef,
 	resolveBranchRef,
 } from "../utils/enrichers.js";
+import { projectScripts } from "../utils/project_scripts.js";
 import {
 	displayPath,
 	formatPulledEnv,
@@ -352,6 +354,16 @@ const STALE_STORAGE_KEYS: readonly string[] = [
 	NEON_ENV_VAR_KEYS.storage.endpoint,
 ];
 
+/** Provisions what neon.ts declares. A script of the project uses its own neon.ts, not `--config`. */
+const provisionCommand = (
+	props: Pick<EnvPullProps, "config" | "cwd" | "contextFile">,
+): string => {
+	const dir = projectDir(props);
+	const { setup, deploy } = props.config ? {} : projectScripts(dir);
+	const script = setup ?? deploy;
+	return script ? commandFrom(dir, script) : `${getCliName()} deploy`;
+};
+
 export const pull = async (
 	props: EnvPullProps,
 	opts: {
@@ -530,7 +542,14 @@ export const pull = async (
 	// stderr, like the log lines it replaces: commands that bundle a pull (`config apply -o json`,
 	// `claim create -o yaml`) print machine-readable output on stdout.
 	const displayBase = listedFrom ?? cwd;
-	process.stderr.write(formatPulledEnv(outcome, displayBase, namedBranch));
+	process.stderr.write(
+		formatPulledEnv(
+			outcome,
+			displayBase,
+			namedBranch,
+			outcome.undeployed && provisionCommand(props),
+		),
+	);
 	const retry = [
 		`${getCliName()} env pull --project-id ${props.projectId} --branch ${branchId}`,
 		...(props.file !== undefined ? [`--file ${props.file}`] : []),
@@ -812,7 +831,7 @@ export const autoPullEnvAfterPin = async (
 		const message = err instanceof Error ? err.message : String(err);
 		log.warning(
 			"Branch pinned, but pulling its Neon env vars failed: %s\n" +
-				`Run \`${getCliName()} env pull\` once resolved (e.g. \`${getCliName()} deploy\` if a declared service ` +
+				`Run \`${getCliName()} env pull\` once resolved (e.g. \`${provisionCommand(props)}\` if a declared service ` +
 				"is missing), or inject them at runtime with `neon-env run -- <your dev command>`.",
 			message,
 		);

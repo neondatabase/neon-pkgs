@@ -840,6 +840,8 @@ Updated neon.ts: added functions.sendemail.
 Next: `neon dev` to run it locally, `neon config apply` to deploy.
 ```
 
+In an app with `@neon/vite`, the next step names the app's own `setup`, `dev` and `deploy` scripts instead.
+
 - **`search`** is refused, with the file left as it was, when the project's own `@neon/config` predates the key, since `neon.ts` would stop loading. Upgrade it first.
 - **Functions** take a slug of 1-20 lowercase letters and digits, the same rule `plan` enforces. The handler file is written first and an existing file is never overwritten, so pointing `--source` at code you already have works. A `.js` `neon.ts` gets a `.js` handler.
 - **A source directory** (`--source ./api`) is a Node project, with an `index.ts`, `index.js` or `index.mjs`, or a Python one, with a `pyproject.toml`. [`neon functions add`](#add-a-function-functions-add-functions-new) takes the same flags. A terminal asks which runtime, proposing what the directory looks like; `--runtime` answers it.

@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect } from "vitest";
 import { renderNeonConfig } from "../config_template";
 import { PromptCancelled } from "../functions/add_python";
 import { test } from "../test_utils/fixtures";
-import { addCmd } from "./config";
+import { addCmd, addToConfig } from "./config";
 
 describe("config add", () => {
 	let workspace: string;
@@ -49,6 +49,28 @@ describe("config add", () => {
   return new Response("Hello from Neon Functions");
 }
 `,
+		);
+	});
+
+	test.each([
+		[{ setup: "node setup.ts", deploy: "node deploy.ts" }, "setup"],
+		[{ deploy: "node deploy.ts" }, "deploy"],
+	])("names the script of an app with @neon/vite that provisions a service: %j", async (scripts, name) => {
+		writeFileSync(join(workspace, "neon.ts"), renderNeonConfig([]));
+		writeFileSync(join(workspace, "package-lock.json"), "{}");
+		writeFileSync(
+			join(workspace, "package.json"),
+			JSON.stringify({
+				devDependencies: { "@neon/vite": "0.3.0" },
+				scripts,
+			}),
+		);
+		const added = await addToConfig({
+			cwd: workspace,
+			target: { kind: "service", service: "auth" },
+		});
+		expect(added?.nextSteps.join()).toMatch(
+			new RegExp(`^Next: \`cd .* && npm run ${name}\` to provision\\.$`),
 		);
 	});
 
