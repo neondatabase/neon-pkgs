@@ -47,6 +47,11 @@ describe("functions new", () => {
 	});
 
 	const read = (path: string) => readFileSync(join(workspace, path), "utf8");
+	const install = (name: string, version: string) => {
+		const dir = join(workspace, "node_modules", name);
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "package.json"), JSON.stringify({ version }));
+	};
 	const run = (options: Omit<ScaffoldFromTemplateOptions, "interactive">) =>
 		scaffoldFromTemplate({
 			cwd: workspace,
@@ -411,6 +416,123 @@ describe("functions new", () => {
 		expect(text).toMatch(
 			/Next:\n {2}.*mailer-sdk@1\.2\.3\n {2}Set MAILER_API_KEY in \.env\.local \(neon dev loads it automatically\)\n {2}neon dev\n {2}neon config apply --env \.env\.local\n$/,
 		);
+	});
+
+	it.each([
+		[
+			"newer",
+			"^9.0.0",
+			"9.1.0",
+			"mailer-sdk 9.1.0 (the template has 1.2.3)",
+		],
+		["the same", "1.2.3", "1.2.3", "mailer-sdk 1.2.3"],
+		[
+			"not installed",
+			"^9.0.0",
+			undefined,
+			"mailer-sdk ^9.0.0 (the template has 1.2.3)",
+		],
+		[
+			"a URL, which can hold a token",
+			"git+https://token@example.com/mailer.git",
+			undefined,
+			"mailer-sdk (the template has 1.2.3)",
+		],
+		[
+			"a local one, whose range is no version",
+			"workspace:*",
+			undefined,
+			"mailer-sdk (the template has 1.2.3)",
+		],
+	])("keeps a package that the project has: %s", async (_, declared, installed, kept) => {
+		const manifest = JSON.stringify({
+			devDependencies: { "mailer-sdk": declared },
+		});
+		writeFileSync(join(workspace, "package.json"), manifest);
+		if (installed) install("mailer-sdk", installed);
+		const calls: string[][] = [];
+		const result = await run({
+			template: "mailer",
+			install: true,
+			run: async (_pm, args) => {
+				calls.push(args);
+				return { ok: true };
+			},
+		});
+		if (result.cancelled) throw new Error("unexpected cancel");
+		expect(calls).toEqual([]);
+		expect(read("package.json")).toBe(manifest);
+		expect(result.dependencies).toEqual([]);
+		expect(result.nextSteps.join()).not.toContain("mailer-sdk");
+		expect(result.next.some((step) => / install$/.test(step))).toBe(
+			installed === undefined,
+		);
+		expect(formatNewFunctionDone(result)).toContain(
+			`  Kept       ${kept}\n`,
+		);
+	});
+
+	it("installs into the package.json that it creates next to neon.ts, whatever the one above has", async () => {
+		const app = join(workspace, "app");
+		mkdirSync(app);
+		writeFileSync(
+			join(workspace, "package.json"),
+			JSON.stringify({ dependencies: { "mailer-sdk": "^9.0.0" } }),
+		);
+		const calls: string[] = [];
+		const options = {
+			template: "mailer",
+			cwd: app,
+			run: async (_pm: string, args: string[]) => {
+				calls.push(args.join(" "));
+				return { ok: true as const };
+			},
+		};
+		expect(await run({ ...options, install: false })).toMatchObject({
+			dependencies: [],
+		});
+		rmSync(app, { recursive: true });
+		mkdirSync(app);
+		const result = await run({ ...options, install: true });
+		expect(existsSync(join(app, "package.json"))).toBe(true);
+		expect(result).toMatchObject({
+			dependencies: ["mailer-sdk@1.2.3"],
+			kept: [],
+		});
+		expect(calls.join("\n")).toContain("mailer-sdk@1.2.3");
+	});
+
+	it("keeps a package of the package.json that an install would change", async () => {
+		const app = join(workspace, "app");
+		mkdirSync(app);
+		writeFileSync(join(app, "neon.ts"), read("neon.ts"));
+		writeFileSync(
+			join(workspace, "package.json"),
+			JSON.stringify({ peerDependencies: { "mailer-sdk": "^9.0.0" } }),
+		);
+		const result = await run({ template: "mailer", cwd: app });
+		expect(result).toMatchObject({
+			dependencies: [],
+			kept: [{ name: "mailer-sdk", version: "^9.0.0" }],
+		});
+	});
+
+	it("keeps an older package too, and says how to upgrade it", async () => {
+		writeFileSync(
+			join(workspace, "package.json"),
+			JSON.stringify({ dependencies: { "mailer-sdk": "^1.0.0" } }),
+		);
+		install("mailer-sdk", "1.0.4");
+		const result = await run({ template: "mailer", install: true });
+		if (result.cancelled) throw new Error("unexpected cancel");
+		const step =
+			/The template was made for a newer mailer-sdk\. If it fails: `?.* -E mailer-sdk@1\.2\.3/;
+		expect(result.nextSteps.join("\n")).toMatch(step);
+		const text = formatNewFunctionDone(result);
+		expect(text).toContain(
+			"  Kept       mailer-sdk 1.0.4 (the template has 1.2.3)\n",
+		);
+		expect(text).toMatch(step);
 	});
 
 	it("leaves installs to Next: without a terminal, even when it creates neon.ts", async () => {
