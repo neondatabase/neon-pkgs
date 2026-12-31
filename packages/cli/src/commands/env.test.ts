@@ -2254,6 +2254,39 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 			"AWS_ENDPOINT_URL_S3=https://br-previous.storage.fake.neon.tech\n" +
 			"APP_SECRET=keep-me\n";
 
+		it("names the setup script of an app with @neon/vite instead of the deploy", async () => {
+			writeFileSync(join(cwd, "neon.ts"), PIPELINE_POLICY);
+			writeFileSync(join(cwd, "package-lock.json"), "{}");
+			writeFileSync(
+				join(cwd, "package.json"),
+				JSON.stringify({
+					devDependencies: { "@neon/vite": "0.3.0" },
+					scripts: {
+						setup: "node setup.ts",
+						deploy: "node deploy.ts",
+					},
+				}),
+			);
+			const pulled = async (config?: string) =>
+				stripAnsi(
+					await captureLog(async () => {
+						await autoPullEnvAfterPin({
+							...baseProps(new FakeNeonApi(), cwd),
+							...(config ? { config } : {}),
+							envPull: true,
+						});
+					}),
+				);
+			expect(await pulled()).toMatch(
+				/Run `cd .* && npm run setup` to provision it and pull its variables\./,
+			);
+			// The script would provision the project's own neon.ts.
+			writeFileSync(join(cwd, "other.ts"), PIPELINE_POLICY);
+			expect(await pulled(join(cwd, "other.ts"))).toContain(
+				"Run `neon deploy` to provision it",
+			);
+		});
+
 		it("replaces the previous branch's env with this branch's and names what to deploy", async () => {
 			writeFileSync(join(cwd, "neon.ts"), PIPELINE_POLICY);
 			writeFileSync(join(cwd, ".env.local"), PREVIOUS_BRANCH_ENV);

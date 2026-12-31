@@ -478,7 +478,15 @@ describe("the templates in --help", { timeout: 60_000 }, () => {
 });
 
 describe("in a project with @neon/vite", { timeout: 60_000 }, () => {
-	test("without NEON_EXPERIMENTAL it is a project like any other", async () => {
+	test("names the project's scripts after an empty handler", async () => {
+		viteProject();
+		const { stderr } = await add(["notes", "--yes", "--no-install"]);
+		expect(stderr).toContain(
+			"Next: `npm run dev` to run it locally, `npm run deploy` to deploy.\n",
+		);
+	});
+
+	test("without NEON_EXPERIMENTAL it gets the plain templates", async () => {
 		viteProject();
 		const unknown = await add(["--template", "photo-upload"]);
 		expect(unknown.stderr).toContain("Unknown function template");
@@ -487,7 +495,8 @@ describe("in a project with @neon/vite", { timeout: 60_000 }, () => {
 			"hello",
 			"--no-install",
 		]);
-		expect(stdout).toContain("neon config apply");
+		// Its own scripts, because `neon dev` and `neon config apply` can fail there.
+		expect(stdout).toContain("  npm run dev\n  npm run deploy\n");
 		expect(`${stdout}${stderr}${unknown.stderr}`).not.toContain("vite");
 		expect(read("functions/hello/index.ts")).toBe(
 			readFileSync(

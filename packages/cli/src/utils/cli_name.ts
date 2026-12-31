@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, relative } from "node:path";
 
 /** Command hints must use the invoked binary so users can run them verbatim. */
 export const getCliName = (): string =>
@@ -21,3 +21,11 @@ export const commandLine = (command: string, pairs: FlagPairs): string =>
 			value === undefined ? [] : [`${flag} ${quoteFlagValue(value)}`],
 		),
 	].join(" ");
+
+/** A command to print, prefixed with a `cd` when it has to run in another directory. */
+export const commandFrom = (dir: string, command: string): string => {
+	const rel = relative(process.cwd(), dir);
+	if (rel === "") return command;
+	const target = rel.length <= dir.length ? rel : dir;
+	return `cd ${quoteFlagValue(target)} && ${command}`;
+};

@@ -3111,6 +3111,36 @@ describe("createBranchFromPolicyOnCheckout", () => {
 			expect(api.createBranchCalls).toEqual([]);
 		});
 
+		it.each([
+			[
+				{ setup: "node setup.ts", deploy: "node deploy.ts" },
+				/To deploy them, run `cd .* && npm run setup`, set the variables that it doesn't write, then run `npm run deploy` there\./,
+			],
+			[
+				{ setup: "node setup.ts" },
+				/then run `neon deploy --env <file>` there with the file that `neon env pull` writes\./,
+			],
+			[
+				{ deploy: "node deploy.ts" },
+				/To deploy them, set the variables and run `cd .* && npm run deploy`\./,
+			],
+		])("names the scripts of an app with @neon/vite: %j", async (scripts, steps) => {
+			vi.stubEnv("NEON_CLI_TEST_FIRST", undefined);
+			policy("preview: { realtime: true }");
+			writeFileSync(join(cwd, "package-lock.json"), "{}");
+			writeFileSync(
+				join(cwd, "package.json"),
+				JSON.stringify({
+					type: "module",
+					devDependencies: { "@neon/vite": "0.3.0" },
+					scripts,
+				}),
+			);
+			const warning = vi.spyOn(log, "warning");
+			await create(new CreateBranchNeonApi());
+			expect(format(...(warning.mock.calls[0] ?? []))).toMatch(steps);
+		});
+
 		it("creates nothing when neon.ts doesn't turn on their service", async () => {
 			vi.stubEnv("NEON_CLI_TEST_SECOND", "two");
 			policy("");

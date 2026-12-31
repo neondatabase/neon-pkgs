@@ -95,6 +95,8 @@ export const formatPulledEnv = (
 	/** The cwd, or the neon.ts directory when the files come from `envFiles`. */
 	relativeTo: string,
 	branch?: ResolvedBranchRef,
+	/** The command that provisions what neon.ts declares. */
+	provision = `${getCliName()} deploy`,
 ): string => {
 	const fresh = new Set(outcome.credential?.fresh ?? []);
 	const count = outcome.written.length;
@@ -153,7 +155,7 @@ export const formatPulledEnv = (
 			row(
 				"Not deployed",
 				`${outcome.undeployed.map(undeployedLabel).join(", ")}, declared in neon.ts. ` +
-					`Run \`${getCliName()} deploy\` to provision ${one ? "it" : "them"} and pull ${one ? "its" : "their"} variables.`,
+					`Run \`${provision}\` to provision ${one ? "it" : "them"} and pull ${one ? "its" : "their"} variables.`,
 			),
 		);
 	}

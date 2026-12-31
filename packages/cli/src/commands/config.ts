@@ -112,7 +112,7 @@ import {
 } from "../project.js";
 import type { BranchScopeProps } from "../types.js";
 import { announceTargetBranch } from "../utils/branch_notice.js";
-import { getCliName } from "../utils/cli_name.js";
+import { commandFrom, getCliName } from "../utils/cli_name.js";
 import {
 	renderAppliedChanges,
 	renderBranchSettingConflicts,
@@ -139,6 +139,7 @@ import {
 	resolvePackageManager,
 	runCommandWithDetail,
 } from "../utils/package_manager.js";
+import { projectScripts } from "../utils/project_scripts.js";
 import { pickServicesInteractively } from "../utils/service_picker.js";
 import { zipBundle } from "../utils/zip.js";
 import { writer } from "../writer.js";
@@ -764,14 +765,6 @@ export const installCommandFrom = (
 	return commandFrom(dir, command);
 };
 
-/** A command to print, prefixed with a `cd` when it has to run in another directory. */
-export const commandFrom = (dir: string, command: string): string => {
-	const rel = relative(process.cwd(), dir);
-	if (rel === "") return command;
-	const target = rel.length <= dir.length ? rel : dir;
-	return `cd ${shellQuote(target)} && ${command}`;
-};
-
 /** Install the config packages the project is missing, or say how to. False when it still lacks them. */
 export const ensureConfigPackages = async (
 	cwd: string,
@@ -1024,7 +1017,11 @@ const planAdd = (
 	const flag = explicitConfig
 		? ` --config ${shellQuote(explicitConfig)}`
 		: "";
-	const provision = `Next: \`${cli} config plan${flag}\` to preview, \`${cli} config apply${flag}\` to provision.`;
+	const scripts = explicitConfig ? {} : projectScripts(dirname(configPath));
+	const script = scripts.setup ?? scripts.deploy;
+	const provision = script
+		? `Next: \`${commandFrom(dirname(configPath), script)}\` to provision.`
+		: `Next: \`${cli} config plan${flag}\` to preview, \`${cli} config apply${flag}\` to provision.`;
 	switch (target.kind) {
 		case "realtime": {
 			const realtime =
@@ -1086,7 +1083,7 @@ const planAdd = (
 					source,
 				},
 				sourceFile: resolve(dirname(configPath), source),
-				next: functionNext(explicitConfig),
+				next: functionNext(configPath, explicitConfig),
 			};
 		}
 	}
@@ -1097,6 +1094,7 @@ const planAdd = (
  * leaves one out with a warning), so for those only the deploy is suggested.
  */
 const functionNext = (
+	configPath: string,
 	explicitConfig: string | undefined,
 	runtime: "nodejs24" | "python314" = "nodejs24",
 ): string => {
@@ -1104,9 +1102,15 @@ const functionNext = (
 	if (explicitConfig) {
 		return `Next: \`${cli} config apply --config ${shellQuote(explicitConfig)}\` to deploy.`;
 	}
+	const dir = dirname(configPath);
+	const scripts = projectScripts(dir);
+	const dev = scripts.dev ? commandFrom(dir, scripts.dev) : `${cli} dev`;
+	const deploy = scripts.deploy
+		? commandFrom(dir, scripts.deploy)
+		: `${cli} config apply`;
 	return runtime === "python314"
-		? `Next: \`${cli} config apply\` to deploy.`
-		: `Next: \`${cli} dev\` to run it locally, \`${cli} config apply\` to deploy.`;
+		? `Next: \`${deploy}\` to deploy.`
+		: `Next: \`${dev}\` to run it locally, \`${deploy}\` to deploy.`;
 };
 
 export const assertFunctionSlug = (slug: string): void => {
@@ -1205,7 +1209,7 @@ const planFunctionAdd = async (
 				`${PYTHON_ONLY_FLAGS} are for Python functions. Add --runtime python314.`,
 			);
 		}
-		return { edit, next: functionNext(explicitConfig) };
+		return { edit, next: functionNext(configPath, explicitConfig) };
 	}
 
 	if (
@@ -1247,7 +1251,7 @@ const planFunctionAdd = async (
 			},
 		},
 		python,
-		next: functionNext(explicitConfig, "python314"),
+		next: functionNext(configPath, explicitConfig, "python314"),
 	};
 };
 
@@ -2592,10 +2596,31 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 
 	const unset = unpreparedVariables(config, props);
 	const leavesOutFunctions = unset.fromBranch.length + unset.own.length > 0;
-	const howToDeploy =
-		unset.fromBranch.length === 0
-			? `set the variables and run \`${getCliName()} deploy\`, with \`--env <file>\` if they are in a file`
-			: `run \`${getCliName()} deploy --env <file>\` with the file that \`${getCliName()} env pull\` writes. It has the variables of the branch. Set your own there or in the environment`;
+	const howToDeploy = (): string => {
+		const { fromBranch, own } = unset;
+		const cli = getCliName();
+		const pulledFile = `with the file that \`${cli} env pull\` writes`;
+		const dir = dirname(configPath);
+		const scripts = projectScripts(dir);
+		if (scripts.setup) {
+			const setup = commandFrom(dir, scripts.setup);
+			const set =
+				own.length > 0
+					? "set the variables that it doesn't write, then run"
+					: "then";
+			const there = setup === scripts.setup ? "" : " there";
+			return scripts.deploy
+				? `run \`${setup}\`, ${set} \`${scripts.deploy}\`${there}`
+				: `run \`${setup}\`, ${set} \`${cli} deploy --env <file>\`${there} ${pulledFile}`;
+		}
+		if (scripts.deploy) {
+			const set = own.length > 0 ? "set the variables and " : "";
+			return `${set}run \`${commandFrom(dir, scripts.deploy)}\``;
+		}
+		return fromBranch.length === 0
+			? `set the variables and run \`${cli} deploy\`, with \`--env <file>\` if they are in a file`
+			: `run \`${cli} deploy --env <file>\` ${pulledFile}. It has the variables of the branch. Set your own there or in the environment`;
+	};
 	const warnFunctionsLeftOut = (branchName: string) => {
 		if (!leavesOutFunctions) return;
 		const { fromBranch, own } = unset;
@@ -2614,7 +2639,7 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 			Object.keys(authoredFunctions(config)).join(", "),
 			branchName,
 			reasons.join(", and "),
-			howToDeploy,
+			howToDeploy(),
 		);
 	};
 

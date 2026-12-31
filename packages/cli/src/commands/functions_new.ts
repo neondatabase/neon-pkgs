@@ -41,7 +41,7 @@ import {
 } from "../init/chrome.js";
 import { log } from "../log.js";
 import { projectConfigPath, projectDir } from "../project.js";
-import { getCliName } from "../utils/cli_name.js";
+import { commandFrom, getCliName } from "../utils/cli_name.js";
 import {
 	deriveFunctionSlug,
 	FUNCTION_SLUG_HELP,
@@ -49,18 +49,17 @@ import {
 } from "../utils/function_slug.js";
 import {
 	dependsOn,
-	formatScriptCommand,
 	installArgs,
 	type PackageManager,
 	resolvePackageManager,
 	runCommandWithDetail,
 	undeclaredPackages,
 } from "../utils/package_manager.js";
+import { projectScripts } from "../utils/project_scripts.js";
 import { writer } from "../writer.js";
 import {
 	type AddedToConfig,
 	assertFunctionSlug,
-	commandFrom,
 	ensureConfigPackages,
 	installCommandFrom,
 	missingDependencies,
@@ -508,14 +507,9 @@ export const scaffoldFromTemplate = async (
 	}
 
 	const cli = getCliName();
-	// The plugin serves the functions of the closest neon.ts, so not those of --config.
-	const script = (name: string) =>
-		vite && !options.config
-			? formatScriptCommand(pm, projectRoot, name)
-			: undefined;
-	const ownDev = script("dev");
-	const ownDeploy = script("deploy");
-	const dev = ownDev ?? `${cli} dev`;
+	// They use the closest neon.ts, so not that of --config.
+	const scripts = options.config ? {} : projectScripts(projectRoot);
+	const dev = scripts.dev ?? `${cli} dev`;
 	const functions = plan.functions.map((fn) => ({
 		slug: fn.slug,
 		name: fn.name,
@@ -592,18 +586,19 @@ export const scaffoldFromTemplate = async (
 		// `neon dev` can't run a Python function yet: it leaves one out with a warning.
 		const flag = options.config ? ` --config ${options.config}` : "";
 		const envFlag = variables ? ` --env ${envFile}` : "";
-		nextSteps.push(
-			`Next: \`${cli} config apply${flag}${envFlag}\` to deploy.`,
-		);
-		next.push(`${cli} config apply${flag}${envFlag}`);
+		const deploy = scripts.deploy
+			? commandFrom(projectRoot, scripts.deploy)
+			: `${cli} config apply${flag}${envFlag}`;
+		nextSteps.push(`Next: \`${deploy}\` to deploy.`);
+		next.push(deploy);
 	} else if (register) {
 		const flag = options.config ? ` --config ${options.config}` : "";
 		const envFlag = variables ? ` --env ${envFile}` : "";
-		const runDev = ownDev
-			? commandFrom(projectRoot, ownDev)
+		const runDev = scripts.dev
+			? commandFrom(projectRoot, scripts.dev)
 			: `${cli} dev${flag}`;
-		const deploy = ownDeploy
-			? commandFrom(projectRoot, ownDeploy)
+		const deploy = scripts.deploy
+			? commandFrom(projectRoot, scripts.deploy)
 			: `${cli} config apply${flag}${envFlag}`;
 		nextSteps.push(
 			`Next: \`${runDev}\` to run it locally, \`${deploy}\` to deploy.`,
