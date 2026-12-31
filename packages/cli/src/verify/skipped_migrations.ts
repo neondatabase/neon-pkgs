@@ -92,7 +92,7 @@ export const skippedReason = (
 		`${canReset ? "Otherwise, to" : "To"} apply ${it}, ${generateAgain(migrations, skipped, pending)}`,
 		...(appliedTable
 			? [
-					`If the database already has ${its} changes, record ${it} instead:`,
+					`Only if the schema of ${branch.branchName} already has ${its} changes, record ${it} instead. Otherwise they are never applied:`,
 					`INSERT INTO ${qualified(appliedTable)} (hash, created_at) VALUES ${rows.join(", ")};`,
 				]
 			: []),
@@ -125,14 +125,14 @@ const generateAgain = (
 			: partsOf(removed);
 	const it = skipped.length === 1 ? "it" : "them";
 	return [
-		"first save a copy of SQL that you wrote yourself.",
+		`first copy any SQL that you added to ${one ? "its file" : "their files"} by hand.`,
 		pending.length === 0
 			? `Delete ${parts}.`
 			: `Delete ${it} and the pending ${namesOf(pending)}: ${parts}.`,
 		...kept.map(
 			(migration) =>
-				`Keep meta/${numberOf(migration)}_snapshot.json in the version of ${migration.name}.`,
+				`meta/${numberOf(migration)}_snapshot.json must be the one generated with ${migration.name}. If a merge kept the other one, restore it from the commit that added ${migration.name}.`,
 		),
-		`Then generate ${pending.length === 0 ? it : "your changes"} again.`,
+		`Then generate ${pending.length === 0 ? it : "your changes"} again with drizzle-kit.`,
 	].join(" ");
 };

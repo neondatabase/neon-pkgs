@@ -151,8 +151,8 @@ describe("skippedReason", () => {
 		expect(
 			reason({ skipped: [at(2)], last: at(3) }),
 		).toBe(`m2 is in drizzle/, but the branch never applied it. Drizzle skips it, because the branch has applied m3, which is newer.
-To apply it, first save a copy of SQL that you wrote yourself. Delete its .sql file, its snapshot and its entry in meta/_journal.json. Then generate it again.
-If the database already has its changes, record it instead:
+To apply it, first copy any SQL that you added to its file by hand. Delete its .sql file, its snapshot and its entry in meta/_journal.json. Then generate it again with drizzle-kit.
+Only if the schema of main already has its changes, record it instead. Otherwise they are never applied:
 INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('hash-2', 2);`);
 	});
 
@@ -162,8 +162,8 @@ INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('hash-2'
 		).toBe(`m2, m3 are in drizzle/, but the branch never applied them. Drizzle skips them, because the branch has applied m4, which is newer.
 If the parent of dev has applied them, dev is behind. Reset it, which discards the data and schema changes of dev:
 neon branches reset br-dev --parent --project-id project-a
-Otherwise, to apply them, first save a copy of SQL that you wrote yourself. Delete their .sql files, their snapshots and their entries in meta/_journal.json. Then generate them again.
-If the database already has their changes, record them instead:
+Otherwise, to apply them, first copy any SQL that you added to their files by hand. Delete their .sql files, their snapshots and their entries in meta/_journal.json. Then generate them again with drizzle-kit.
+Only if the schema of dev already has their changes, record them instead. Otherwise they are never applied:
 INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('hash-2', 2), ('hash-3', 3);`);
 	});
 
@@ -171,12 +171,12 @@ INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('hash-2'
 		[
 			"one number",
 			{ skipped: [named(2, "0001_phone")] },
-			"Delete its .sql file and its entry in meta/_journal.json. Keep meta/0001_snapshot.json in the version of 0001_topic. Then generate it again.",
+			"Delete its .sql file and its entry in meta/_journal.json. meta/0001_snapshot.json must be the one generated with 0001_topic. If a merge kept the other one, restore it from the commit that added 0001_topic. Then generate it again with drizzle-kit.",
 		],
 		[
 			"one of two numbers",
 			{ skipped: [named(2, "0001_phone"), named(3, "0002_type")] },
-			"Delete their .sql files, their snapshots and their entries in meta/_journal.json. Keep meta/0001_snapshot.json in the version of 0001_topic. Then generate them again.",
+			"Delete their .sql files, their snapshots and their entries in meta/_journal.json. meta/0001_snapshot.json must be the one generated with 0001_topic. If a merge kept the other one, restore it from the commit that added 0001_topic. Then generate them again with drizzle-kit.",
 		],
 		[
 			"a pending one, whose snapshot can have the change",
@@ -184,11 +184,11 @@ INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('hash-2'
 				skipped: [named(2, "0001_phone")],
 				pending: [named(5, "0002_later")],
 			},
-			"Delete it and the pending 0002_later: their .sql files, their snapshots and their entries in meta/_journal.json. Keep meta/0001_snapshot.json in the version of 0001_topic. Then generate your changes again.",
+			"Delete it and the pending 0002_later: their .sql files, their snapshots and their entries in meta/_journal.json. meta/0001_snapshot.json must be the one generated with 0001_topic. If a merge kept the other one, restore it from the commit that added 0001_topic. Then generate your changes again with drizzle-kit.",
 		],
 	])("says which snapshot has to stay: %s", (_, folder, advice) => {
 		expect(reason({ ...folder, last: named(4, "0001_topic") })).toContain(
-			`\nTo apply ${folder.skipped.length === 1 ? "it" : "them"}, first save a copy of SQL that you wrote yourself. ${advice}`,
+			`\nTo apply ${folder.skipped.length === 1 ? "it" : "them"}, first copy any SQL that you added to ${folder.skipped.length === 1 && !("pending" in folder) ? "its file" : "their files"} by hand. ${advice}`,
 		);
 	});
 });

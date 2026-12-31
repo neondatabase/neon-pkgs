@@ -349,8 +349,8 @@ tests              inconclusive  not run, because a migration was removed
 				stdout,
 				stderr,
 			).toBe(`skipped migration  FAIL          0001_add_due is in drizzle/, but the branch never applied it. Drizzle skips it, because the branch has applied 0001_add_rank, which is newer.
-                                 To apply it, first save a copy of SQL that you wrote yourself. Delete it and the pending 0002_later: their .sql files, their snapshots and their entries in meta/_journal.json. Keep meta/0001_snapshot.json in the version of 0001_add_rank. Then generate your changes again.
-                                 If the database already has its changes, record it instead:
+                                 To apply it, first copy any SQL that you added to their files by hand. Delete it and the pending 0002_later: their .sql files, their snapshots and their entries in meta/_journal.json. meta/0001_snapshot.json must be the one generated with 0001_add_rank. If a merge kept the other one, restore it from the commit that added 0001_add_rank. Then generate your changes again with drizzle-kit.
+                                 Only if the schema of ${parent.name} already has its changes, record it instead. Otherwise they are never applied:
                                  INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('${hash}', ${when});
 0002_later         inconclusive  not measured, because a migration before it was skipped
 type check         inconclusive  not run, because a migration was skipped
