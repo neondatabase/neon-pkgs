@@ -2128,6 +2128,59 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 		expect(readEnvFile(file).NEON_AUTH_BASE_URL).toBe(LIVE_AUTH.baseUrl);
 	});
 
+	it("waits for Realtime that is being turned off, and removes its variables", async () => {
+		await pull(baseProps(new FakeNeonApi(enabled), cwd));
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+		let reads = 0;
+		const api = new FakeNeonApi({
+			...enabled,
+			getProjectBranchRealtime: async () => {
+				reads += 1;
+				return { enabled: reads === 1, pending: reads === 1 };
+			},
+		});
+
+		const result = await pull(baseProps(api, cwd), { bundled: true });
+
+		expect(reads).toBe(2);
+		expect(result).toMatchObject({
+			files: [{ removed: ["NEON_REALTIME_URL", "NEON_REALTIME_SECRET"] }],
+		});
+	});
+
+	it("fails and leaves the file as it is when the Realtime change does not finish", async () => {
+		await pull(baseProps(new FakeNeonApi(enabled), cwd));
+		const before = readFileSync(file, "utf8");
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+		const api = new FakeNeonApi({
+			...enabled,
+			getProjectBranchRealtime: async () => ({
+				enabled: true,
+				pending: true,
+			}),
+		});
+		vi.stubEnv("NEON_REALTIME_POLL_INTERVAL_MS", "1");
+		vi.stubEnv("NEON_REALTIME_POLL_TIMEOUT_MS", "10");
+		try {
+			await expect(
+				pull(baseProps(api, cwd), { bundled: true }),
+			).rejects.toThrow("Timed out waiting for a Realtime change");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+
+		expect(readFileSync(file, "utf8")).toBe(before);
+	});
+
+	it("fills a variable that a pull of another branch left empty", async () => {
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+		writeFileSync(file, "NEON_AUTH_BASE_URL=\n");
+
+		await pull(baseProps(new FakeNeonApi(enabled), cwd), { bundled: true });
+
+		expect(readEnvFile(file).NEON_AUTH_BASE_URL).toBe(LIVE_AUTH.baseUrl);
+	});
+
 	it("removes them when neon.ts sets the service to false", async () => {
 		const api = new FakeNeonApi(enabled);
 		await pull(baseProps(api, cwd));
@@ -3142,13 +3195,14 @@ describe("env pull with envFiles in neon.ts", () => {
 		const urlsAfterPull = async (
 			saved: readonly string[],
 			policy = "",
+			jwksUrl = LIVE_AUTH.jwksUrl,
 		): Promise<(string | undefined)[]> => {
 			writePolicy(`${policy}envFiles: ${JSON.stringify(ENV_FILES)}`);
 			saved.forEach((content, index) => {
 				writeFileSync(join(cwd, ENV_FILES[index] ?? ""), content);
 			});
 			const api = new FakeNeonApi({
-				getNeonAuth: async () => withoutUrl,
+				getNeonAuth: async () => ({ ...withoutUrl, jwksUrl }),
 			});
 			await pull(baseProps(api, cwd), { bundled: true });
 			return ENV_FILES.map(
@@ -3172,6 +3226,21 @@ describe("env pull with envFiles in neon.ts", () => {
 				all,
 			);
 			expect(await urlsAfterPull([line(""), live], policy)).toEqual(all);
+		});
+
+		it("does not take a URL that is only a prefix of the JWKS URL for the match", async () => {
+			const jwks =
+				"https://auth.fake.neon.tech/neondb/auth/.well-known/jwks.json";
+			const prefix = "https://auth.fake.neon.tech/neondb";
+			const match = `${prefix}/auth`;
+			for (const saved of [
+				[line(prefix), line(match)],
+				[line(match), line(prefix)],
+			]) {
+				expect(
+					await urlsAfterPull(saved, "auth: true, ", jwks),
+				).toEqual([match, match, match]);
+			}
 		});
 
 		it("keeps each file's own URL when none matches, and copies none", async () => {

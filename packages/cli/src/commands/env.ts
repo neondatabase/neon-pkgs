@@ -450,7 +450,7 @@ export const pull = async (
 			: {}),
 		secretServices: implicitSecretServices(existingEnv, opts),
 		keysInUse: NEON_OWNED_ENV_KEYS.filter((key) =>
-			targets.some((target) => target.env[key]),
+			targets.some((target) => target.env[key] !== undefined),
 		),
 		...(props.envKeys !== undefined ? { envKeys: props.envKeys } : {}),
 		...(opts.implyAiGateway ? { implyAiGateway: true } : {}),
@@ -659,10 +659,8 @@ const layerTargetEnvs = (
 };
 
 /**
- * The Auth URL to write to each file when the API reports none, as for older integrations:
- * a saved one that the live JWKS URL is under, else the file's own, unless the JWKS URL next
- * to it is another integration's. The file's branch id is no evidence, since a pull of other
- * variables updates it. `undefined` when no file has a URL.
+ * The Auth URL to write to each file when the API reports none. The file's branch id does not
+ * tell whose URL it is, since a pull of other variables updates it.
  */
 const authUrlsFor = (
 	envs: readonly Record<string, string>[],
@@ -672,7 +670,12 @@ const authUrlsFor = (
 	if (envs.every((env) => !env[baseUrl])) return undefined;
 	const matching = envs
 		.map((env) => env[baseUrl])
-		.find((url) => url && liveJwksUrl?.startsWith(`${url}/`));
+		.find(
+			(url) =>
+				url &&
+				liveJwksUrl ===
+					`${url.replace(/\/$/, "")}/.well-known/jwks.json`,
+		);
 	if (matching) return envs.map(() => matching);
 	return envs.map((env) =>
 		env[jwksUrl] && liveJwksUrl && env[jwksUrl] !== liveJwksUrl
