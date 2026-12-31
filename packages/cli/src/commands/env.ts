@@ -430,7 +430,7 @@ export const pull = async (
 	// `env pull` is an explicit action, so it should error rather than write nothing.
 	const {
 		vars,
-		keptFromSource,
+		unreported,
 		credential,
 		skipped,
 		withheld,
@@ -486,21 +486,25 @@ export const pull = async (
 		noBuckets !== undefined ||
 		(undeployed ?? []).some((id) => id.startsWith("bucket:"));
 
+	const authUrlKey = NEON_ENV_VAR_KEYS.auth.baseUrl;
+	const savedAuthUrls = unreported.includes(authUrlKey)
+		? authUrlsFor(
+				targets.map((target) => target.env),
+				neonVars[NEON_ENV_VAR_KEYS.auth.jwksUrl],
+			)
+		: undefined;
+
 	// Reconcile rather than blindly merge: write the branch's current Neon vars and prune any
 	// Neon-owned vars the branch no longer has (e.g. NEON_AUTH_* / NEON_DATA_API_* carried over
 	// from a previous project/branch). Non-Neon lines are always preserved.
-	const files = targets.map((target): EnvFileWrite => {
+	const files = targets.map((target, index): EnvFileWrite => {
 		// Another branch's storage credentials would send the app's writes to that branch's
 		// buckets, so they go when this pull resolves no storage of its own.
 		const staleStorageBranch = storageUnresolved
 			? otherBranchStorage(target.env, neonVars, branchId)
 			: undefined;
-		const authUrlKey = NEON_ENV_VAR_KEYS.auth.baseUrl;
-		const ownAuthUrl = keptFromSource?.includes(authUrlKey)
-			? savedAuthUrl(target.env, branchId)
-			: undefined;
-		const fileVars = ownAuthUrl
-			? { ...neonVars, [authUrlKey]: ownAuthUrl }
+		const fileVars = savedAuthUrls
+			? { ...neonVars, [authUrlKey]: savedAuthUrls[index] ?? "" }
 			: neonVars;
 		const { removed } = mergeEnvFile(target.file, fileVars, {
 			managedKeys: [
@@ -628,7 +632,6 @@ export const listedEnvFiles = async (
  * one file: reuse checks only the key id, so a key id from one file and a secret from
  * another would be written out as a working credential. A pair addressing `branchId`'s
  * storage wins, so a file holding another branch's pair does not hide it from reuse.
- * The Auth URL is the first one saved for `branchId`, see {@link savedAuthUrl}.
  */
 const layerTargetEnvs = (
 	envs: readonly Record<string, string>[],
@@ -638,11 +641,6 @@ const layerTargetEnvs = (
 		{},
 		...[...envs].reverse(),
 	);
-	const authUrlKey = NEON_ENV_VAR_KEYS.auth.baseUrl;
-	if (layered[authUrlKey] !== undefined) {
-		layered[authUrlKey] =
-			envs.map((env) => savedAuthUrl(env, branchId)).find(Boolean) ?? "";
-	}
 	const { accessKeyId, secretAccessKey, endpoint } =
 		NEON_ENV_VAR_KEYS.storage;
 	const holding = envs.filter((env) => (env[accessKeyId] ?? "") !== "");
@@ -662,17 +660,23 @@ const layerTargetEnvs = (
 };
 
 /**
- * The file's Auth URL, unless its `NEON_BRANCH_ID` says that another branch's pull wrote it.
- * A pull falls back to it for integrations whose URL the API does not report.
+ * The Auth URL to write to each file when the API reports none, as for older integrations:
+ * the file's own, else another file's. A URL next to another integration's JWKS URL belongs
+ * to another branch and is not reused. `undefined` when no file has a URL.
  */
-const savedAuthUrl = (
-	env: Record<string, string>,
-	branchId: string,
-): string | undefined => {
-	const savedFor = env[NEON_ENV_VAR_KEYS.branch.id];
-	return savedFor && savedFor !== branchId
-		? undefined
-		: env[NEON_ENV_VAR_KEYS.auth.baseUrl];
+const authUrlsFor = (
+	envs: readonly Record<string, string>[],
+	liveJwksUrl: string | undefined,
+): (string | undefined)[] | undefined => {
+	const { baseUrl, jwksUrl } = NEON_ENV_VAR_KEYS.auth;
+	if (envs.every((env) => !env[baseUrl])) return undefined;
+	const own = envs.map((env) =>
+		env[jwksUrl] && liveJwksUrl && env[jwksUrl] !== liveJwksUrl
+			? undefined
+			: env[baseUrl] || undefined,
+	);
+	const fallback = own.find((url) => url !== undefined);
+	return own.map((url) => url ?? fallback);
 };
 
 /**
@@ -769,7 +773,8 @@ const managedKeysFor = (
 
 /**
  * Endpoint failure is not evidence that existing values are stale; the gateway host check
- * avoids preserving credentials for a different branch.
+ * avoids preserving credentials for a different branch. A token saved without its base URL
+ * names no branch, so it stays.
  */
 const unreachedButCurrent = (
 	skipped: readonly NeonService[] | undefined,
@@ -780,7 +785,7 @@ const unreachedButCurrent = (
 	const keep: NeonService[] = [];
 	if (skipped.includes("ai-gateway")) {
 		const baseUrl = existingEnv[NEON_ENV_VAR_KEYS.aiGateway.baseUrl];
-		if (baseUrl !== undefined && isBranchGatewayUrl(baseUrl, branchId)) {
+		if (!baseUrl || isBranchGatewayUrl(baseUrl, branchId)) {
 			keep.push("ai-gateway");
 		}
 	}
