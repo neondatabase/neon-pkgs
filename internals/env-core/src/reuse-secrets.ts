@@ -3,6 +3,7 @@ import type { Config, NeonBranchSnapshot } from "@neon/config/v1";
 import {
 	createApiFromOptions,
 	credentialEnvKeys,
+	type FetchEnvKeysOptions,
 	type FetchEnvKeysState,
 	type FetchEnvOptions,
 	type FunctionHostSuffixMode,
@@ -83,7 +84,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		keys?: readonly string[];
 		/** Vars the policy enables that the caller does not want. For a call without `keys`. */
 		omitKeys?: readonly string[];
-		realtimeTimeoutMs?: number;
+		realtime?: FetchEnvKeysOptions["realtime"];
 		/** `always` adds `NEON_FUNCTION_HOST_SUFFIX` to a branch read that has no policy. */
 		functionHostSuffix?: FunctionHostSuffixMode;
 		/** The target branch, when the caller listed it already. */

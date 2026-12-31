@@ -1743,6 +1743,24 @@ describe("env pull on a claimable project", () => {
 		expect(api.credentialCreateCalls).toBe(0);
 	});
 
+	it("removes the variables of Realtime that is being turned off", async () => {
+		writeFileSync(join(cwd, "neon.ts"), "export default {};\n");
+		const file = join(cwd, ".env.local");
+		writeFileSync(file, "NEON_REALTIME_URL=old\n");
+		let reads = 0;
+		const api = new FakeNeonApi({
+			getProjectBranchRealtime: async () => {
+				reads += 1;
+				return { enabled: reads === 1, pending: reads === 1 };
+			},
+		});
+
+		await pull(claimableProps(api, cwd));
+
+		expect(readEnvFile(file)).not.toHaveProperty("NEON_REALTIME_URL");
+		expect(readEnvFile(file).DATABASE_URL).toBeDefined();
+	});
+
 	it("fails when neon.ts declares functions", async () => {
 		writeFileSync(
 			join(cwd, "neon.ts"),
@@ -2170,6 +2188,8 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 				urlOf("app"),
 			],
 			["a reference", "$APP_DATA_API_URL", "$APP_DATA_API_URL"],
+			["a malformed database name", urlOf("app%"), urlOf("app%")],
+			["an encoded name", urlOf("%61pp", "ep-previous"), urlOf("app")],
 			[
 				"a path before the database",
 				"https://ep-previous.fake.neon.tech/proj/app/rest/v1",
@@ -2224,9 +2244,15 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 		expect(readEnvFile(file).NEON_AUTH_BASE_URL).toBe(LIVE_AUTH.baseUrl);
 	});
 
-	it("waits for Realtime that is being turned off, and removes its variables", async () => {
+	it.each([
+		["neon.ts is deployed", FUNCTIONS_ONLY_POLICY],
+		[
+			"neon.ts has a missing bucket",
+			"export default { buckets: { missing: {} } };\n",
+		],
+	])("removes the variables of Realtime that is being turned off when %s", async (_, policy) => {
 		await pull(baseProps(new FakeNeonApi(enabled), cwd));
-		writePolicy(FUNCTIONS_ONLY_POLICY);
+		writePolicy(policy);
 		let reads = 0;
 		const api = new FakeNeonApi({
 			...enabled,
@@ -2238,7 +2264,6 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 
 		const result = await pull(baseProps(api, cwd), { bundled: true });
 
-		expect(reads).toBe(2);
 		expect(result).toMatchObject({
 			files: [{ removed: ["NEON_REALTIME_URL", "NEON_REALTIME_SECRET"] }],
 		});
@@ -2329,6 +2354,18 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 		expect(pulled).not.toHaveProperty("NEON_REALTIME_SECRET");
 		expect(pulled).not.toHaveProperty("NEON_AI_GATEWAY_TOKEN");
 		expect(api.credentialCreateCalls).toBe(0);
+	});
+
+	it.each([
+		["false", undefined],
+		["true", "https://data.fake.neon.tech/neondb/rest/v1"],
+	])("replaces any saved Data API value when neon.ts sets dataApi to %s", async (dataApi, expected) => {
+		writePolicy(`export default { auth: true, dataApi: ${dataApi} };\n`);
+		writeFileSync(file, "NEON_DATA_API_URL=$APP_DATA_API_URL\n");
+
+		await pull(baseProps(new FakeNeonApi(enabled), cwd), { bundled: true });
+
+		expect(readEnvFile(file).NEON_DATA_API_URL).toBe(expected);
 	});
 
 	it("does not write one app's Realtime secret to another app's file", async () => {
@@ -3488,8 +3525,7 @@ describe("env pull with envFiles in neon.ts", () => {
 		});
 
 		it("does not take a URL that is only a prefix of the JWKS URL for the match", async () => {
-			const jwks =
-				"https://auth.fake.neon.tech/neondb/auth/.well-known/jwks.json";
+			const jwks = "https://auth.fake.neon.tech/neondb/auth/jwks.json";
 			const prefix = "https://auth.fake.neon.tech/neondb";
 			const match = `${prefix}/auth`;
 			for (const saved of [
@@ -3502,14 +3538,15 @@ describe("env pull with envFiles in neon.ts", () => {
 			}
 		});
 
-		it("drops a URL that belongs to the other JWKS URL in its file", async () => {
+		it("drops a URL that belongs to another saved JWKS URL from every file", async () => {
 			const jwks = `NEON_AUTH_JWKS_URL=${otherUrl}/.well-known/jwks.json\n`;
 			expect(
 				await urlsAfterPull([
 					jwks + line(otherUrl),
 					line(unrelatedUrl),
+					line(otherUrl),
 				]),
-			).toEqual(["", unrelatedUrl, undefined]);
+			).toEqual(["", unrelatedUrl, ""]);
 		});
 
 		it("keeps each file's own URL when none matches, and copies none", async () => {
