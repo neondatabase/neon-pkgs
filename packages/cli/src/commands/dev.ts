@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type {
 	FunctionBundlerInput,
@@ -715,16 +716,24 @@ export type RunningUnit = {
 	restartTimer: NodeJS.Timeout | null;
 	watcher: Watcher | null;
 	status: "starting" | "ready" | "error";
+	/** Incremented by every build and by a stop, so an older build knows not to spawn. */
+	generation: number;
+	/** Called when a build that no newer one replaced has started or failed. */
+	onSettled: () => void;
+	/** Pending stop of `child`, shared by a reload and a shutdown that overlap. */
+	stopping: Promise<void> | null;
 };
 
 const READY_PATTERN = /neon-dev:ready (\d+)/;
+
+const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 /**
  * Supervise one or more {@link ServedUnit}s: bundle + start each in its own child, watch
  * its inputs for hot reload, and tear everything down cleanly on shutdown. Units are
  * independent — one crashing or failing to start does not stop the others (it is shown
- * as errored and recovered on the next edit). A single SIGINT/SIGTERM shuts all of them
- * down, tree-killing each child so no descendant it spawned is orphaned.
+ * as errored and recovered on the next edit). A single SIGINT, SIGTERM or SIGHUP shuts all
+ * of them down, tree-killing each child so no descendant it spawned is orphaned.
  *
  * In config mode, `reload` lets the supervisor watch `neon.ts` and reconcile the live set
  * of units when it changes: a newly-declared function is hot-added (its own child, watcher,
@@ -739,51 +748,92 @@ const runSupervisor = async (
 	const { reload, envNote, envFiles } = options;
 
 	const runtimePath = resolveRuntimePath();
-	let shuttingDown = false;
+	const controller = new AbortController();
+	const { signal } = controller;
 
 	const running: RunningUnit[] = units.map(makeRunningUnit);
 
-	const bundleAndStart = async (r: RunningUnit): Promise<void> => {
-		let bundlePath: string;
-		try {
-			bundlePath = await writeBundle(
-				r.unit.source,
-				r.unit.bundleDir,
-				r.unit.externalPackages,
-				// The `neon.ts` key, so a function is named the same way here as at deploy.
-				r.unit.slug ?? undefined,
-				r.unit.bundler,
-			);
-		} catch (err) {
+	const stopChild = async (r: RunningUnit): Promise<void> => {
+		if (!r.child) return;
+		r.stopping ??= killTree(r.child).then(() => {
+			r.child = null;
+			r.stopping = null;
+		});
+		await r.stopping;
+	};
+
+	/** Resolves to whether this build is now serving. */
+	const build = async (r: RunningUnit): Promise<boolean> => {
+		const generation = ++r.generation;
+		// A child spawned after a shutdown or next to a newer build is one nobody stops.
+		const superseded = () => signal.aborted || r.generation !== generation;
+		const ready = await bundleAndStart(r, superseded);
+		if (superseded()) return false;
+		r.onSettled();
+		return ready;
+	};
+
+	const bundleAndStart = async (
+		r: RunningUnit,
+		superseded: () => boolean,
+	): Promise<boolean> => {
+		await stopChild(r);
+		if (superseded()) return false;
+
+		const failed = (what: string, err: unknown): false => {
 			r.status = "error";
 			logUnit(
 				r.unit,
-				chalk.red("bundle failed: ") +
+				chalk.red(`${what}: `) +
 					(err instanceof Error ? err.message : String(err)),
 			);
-			return;
+			return false;
+		};
+
+		let bundlePath: string;
+		try {
+			const files = await buildBundle(r.unit);
+			if (superseded()) return false;
+			bundlePath = writeBundleFiles(r.unit.bundleDir, files);
+		} catch (err) {
+			return superseded() ? false : failed("bundle failed", err);
 		}
 
 		if (r.watcher) await r.watcher.sync();
+		if (superseded()) return false;
 
-		const next = spawnChild(r.unit, runtimePath, bundlePath);
+		let next: ChildProcess;
+		try {
+			next = spawnChild(r.unit, runtimePath, bundlePath);
+		} catch (err) {
+			return failed("could not start", err);
+		}
 		r.child = next;
 
+		// Node throws some spawn errors and emits others.
+		next.on("error", (err) => {
+			r.child = null;
+			failed("could not start", err);
+		});
 		const ready = waitForReady(next);
 		pipeChildOutput(next, r.unit.label);
 
-		next.on("exit", (code, signal) => {
-			if (shuttingDown || r.child !== next) return;
-			if (signal) {
+		next.on("exit", (code, exitSignal) => {
+			if (r.stopping) return;
+			// What the runtime spawned can still hold the port. Its group ID is only safe to
+			// signal now, before the system can reuse it.
+			if (process.platform !== "win32") signalTree(next, "SIGKILL");
+			r.child = null;
+			r.status = "error";
+			if (exitSignal) {
 				log.debug(
 					"runtime for %s exited via %s",
 					r.unit.slug ?? "(source)",
-					signal,
+					exitSignal,
 				);
 				return;
 			}
 			if (code && code !== 0 && r.everReady) {
-				r.status = "error";
 				logUnit(
 					r.unit,
 					chalk.red(
@@ -794,25 +844,20 @@ const runSupervisor = async (
 		});
 
 		const port = await ready;
-		if (port !== null) {
-			r.boundPort = port;
-			r.everReady = true;
-			r.status = "ready";
-		} else {
-			r.status = "error";
-		}
+		if (port === null || superseded()) return false;
+		r.boundPort = port;
+		r.everReady = true;
+		r.status = "ready";
+		return true;
 	};
 
 	const restart = (r: RunningUnit): void => {
-		if (shuttingDown) return;
+		if (signal.aborted) return;
 		if (r.restartTimer) clearTimeout(r.restartTimer);
 		r.restartTimer = setTimeout(() => {
 			void (async () => {
 				logUnit(r.unit, chalk.dim("change detected, restarting…"));
-				if (r.child) await killTree(r.child);
-				if (shuttingDown) return;
-				await bundleAndStart(r);
-				if (r.status === "ready") {
+				if (await build(r)) {
 					logUnit(
 						r.unit,
 						chalk.green("ready") + ` ${urlFor(r.boundPort)}`,
@@ -825,41 +870,36 @@ const runSupervisor = async (
 	// Bring a unit fully online: create its source watcher (before the first bundle so
 	// bundleAndStart can sync the watch set on every run) then bundle + spawn it.
 	const startUnit = async (r: RunningUnit): Promise<void> => {
-		r.watcher = await startWatcher(r.unit, () => {
+		const watcher = await startWatcher(r.unit, () => {
 			restart(r);
 		});
-		await bundleAndStart(r);
+		if (signal.aborted) return watcher.close();
+		r.watcher = watcher;
+		// An edit can replace this build before it is ready, so wait for whichever one counts.
+		await new Promise<void>((resolveSettled) => {
+			r.onSettled = resolveSettled;
+			void build(r);
+		});
 	};
 
 	// Tear a unit down completely: stop its restart timer + watcher, reap its child tree, and
 	// remove its bundle dir. Used both on shutdown and when neon.ts drops a function.
 	const stopUnit = async (r: RunningUnit): Promise<void> => {
 		if (r.restartTimer) clearTimeout(r.restartTimer);
+		r.generation++;
 		await r.watcher?.close();
-		if (r.child) await killTree(r.child);
+		await stopChild(r);
 		rmSync(r.unit.bundleDir, { recursive: true, force: true });
 	};
-
-	// Start every unit. They are independent: keep going if one fails.
-	await Promise.all(running.map((r) => startUnit(r)));
-
-	if (running.every((r) => r.status === "error")) {
-		await Promise.all(running.map((r) => stopUnit(r)));
-		throw new Error(
-			"No function started. See the output above for details.",
-		);
-	}
-
-	printBanner(running, envNote, envFiles);
 
 	// Config mode only: watch neon.ts and reconcile the live unit set when it changes.
 	// Reconciles are serialized: a burst of saves (editor write-then-format) must not run
 	// overlapping diffs against the mutating `running` array. A trailing run coalesces the
 	// burst and picks up the latest config.
-	let configWatcher: Watcher | null = null;
-	if (reload) {
+	const watchConfig = (): Promise<Watcher> | undefined => {
+		if (!reload) return;
 		const ops: ReconcileOps = {
-			isShuttingDown: () => shuttingDown,
+			isShuttingDown: () => signal.aborted,
 			startUnit,
 			stopUnit,
 			restartUnit: restart,
@@ -875,28 +915,57 @@ const runSupervisor = async (
 				do {
 					pending = false;
 					await reconcileOnce(running, reload.replan, ops);
-				} while (pending && !shuttingDown);
+				} while (pending && !signal.aborted);
 			})().finally(() => {
 				inFlight = null;
 			});
 		};
-		configWatcher = await startConfigWatcher(reload.configPath, drive);
-	}
+		return startConfigWatcher(reload.configPath, drive);
+	};
 
-	await new Promise<void>((resolveRun) => {
-		const shutdown = (): void => {
-			if (shuttingDown) return;
-			shuttingDown = true;
-			void (async () => {
-				await configWatcher?.close();
-				await Promise.all(running.map((r) => stopUnit(r)));
-				log.info(chalk.dim("Stopped the dev server."));
-				resolveRun();
-			})();
-		};
-		process.on("SIGINT", shutdown);
-		process.on("SIGTERM", shutdown);
-	});
+	const stopped = once(signal, "abort");
+	const onSignal = (name: NodeJS.Signals): void => controller.abort(name);
+	for (const name of STOP_SIGNALS) process.on(name, onSignal);
+	// For an exit that skips the cleanup below, such as an uncaught error.
+	const onExit = (): void => {
+		for (const { child } of running) {
+			if (child) signalTree(child, "SIGKILL");
+		}
+	};
+	process.on("exit", onExit);
+
+	let configWatcher: Watcher | undefined;
+	let serving = false;
+	try {
+		// Start every unit. They are independent: keep going if one fails.
+		await Promise.race([Promise.all(running.map(startUnit)), stopped]);
+		if (!signal.aborted) {
+			// One that served and then crashed comes back on the next edit.
+			if (!running.some((r) => r.everReady)) {
+				throw new Error(
+					"No function started. See the output above for details.",
+				);
+			}
+			printBanner(running, envNote, envFiles);
+			serving = true;
+			configWatcher = await watchConfig();
+			await stopped;
+		}
+	} finally {
+		controller.abort();
+		await configWatcher?.close();
+		await Promise.all(running.map(stopUnit));
+		process.off("exit", onExit);
+		for (const name of STOP_SIGNALS) process.off(name, onSignal);
+	}
+	if (serving) {
+		log.info(chalk.dim("Stopped the dev server."));
+		// A custom bundler can leave a build or a watcher behind that keeps the CLI alive.
+		setTimeout(() => process.exit(), 5000).unref();
+		return;
+	}
+	// A build that is still pending could keep the CLI alive, so let the signal end it.
+	process.kill(process.pid, signal.reason);
 };
 
 const makeRunningUnit = (unit: ServedUnit): RunningUnit => ({
@@ -907,6 +976,9 @@ const makeRunningUnit = (unit: ServedUnit): RunningUnit => ({
 	restartTimer: null,
 	watcher: null,
 	status: "starting",
+	generation: 0,
+	onSettled: () => {},
+	stopping: null,
 });
 
 /** Lifecycle hooks the reconciler drives, supplied by {@link runSupervisor}. */
@@ -1087,16 +1159,16 @@ const spawnChild = (
  */
 const reportedFindings = new Map<string, string>();
 
-const writeBundle = async (
-	source: string,
-	bundleDir: string,
-	externalPackages?: readonly string[],
-	label?: string,
-	bundler?: FunctionBundlerInput,
-): Promise<string> => {
+const buildBundle = async ({
+	source,
+	slug,
+	externalPackages,
+	bundler,
+}: ServedUnit): Promise<Record<string, Uint8Array>> => {
+	// The `neon.ts` key, so a function is named the same way here as at deploy.
+	const label = slug ?? undefined;
 	if (bundler !== undefined && bundler !== "esbuild") {
-		const files = await bundleForDev(source, label, bundler);
-		return writeBundleFiles(bundleDir, files);
+		return bundleForDev(source, label, bundler);
 	}
 
 	const entry = await resolveEsbuildEntry(source);
@@ -1125,7 +1197,7 @@ const writeBundle = async (
 		}
 	}
 
-	return writeBundleFiles(bundleDir, files);
+	return files;
 };
 
 const bundleForDev = async (
@@ -1177,12 +1249,14 @@ const waitForReady = (child: ChildProcess): Promise<number | null> =>
 			}
 		};
 		child.stdout?.on("data", onData);
-		child.once("exit", () => {
+		const onEnd = (): void => {
 			if (!settled) {
 				settled = true;
 				resolveReady(null);
 			}
-		});
+		};
+		child.once("exit", onEnd);
+		child.once("error", onEnd);
 	});
 
 /**
@@ -1224,7 +1298,7 @@ const printBanner = (
 	}
 	for (const r of running) {
 		const name = r.unit.label ?? "function";
-		const url = urlFor(r.boundPort);
+		const url = urlFor(r.status === "ready" ? r.boundPort : null);
 		log.info(`  ${chalk.dim(name.padEnd(20))} ${url}`);
 		const env = formatEnvSummary(r.unit.envSummary);
 		if (env) log.info(`  ${" ".repeat(20)} ${chalk.dim(env)}`);
@@ -1332,7 +1406,8 @@ const startInputWatcher = async (
 
 	const sync = async (): Promise<void> => {
 		const next = await resolveWatchInputs(source);
-		if (next === null) return;
+		// Adding a file would reopen a watcher that a shutdown has closed.
+		if (next === null || watcher.closed) return;
 		const desired = new Set<string>([source, ...next]);
 		for (const file of desired) {
 			if (!watched.has(file)) {
@@ -1384,50 +1459,62 @@ const startDirectoryWatcher = async (
 };
 
 /**
- * Terminate a child and every descendant it spawned. The child is started `detached`, so
- * on POSIX it leads its own process group and a negative-PID signal reaps the group
- * (covering the runtime and anything it spawned). On Windows there are no POSIX groups, so we
- * shell out to `taskkill /T` to kill the tree. Escalates SIGTERM -> SIGKILL after 2s.
+ * Terminate a child and every descendant it spawned, escalating SIGTERM -> SIGKILL after 2s.
+ * A descendant can outlive the runtime and hold its port, so on POSIX this waits for the
+ * whole process group.
  */
-const killTree = (child: ChildProcess): Promise<void> => {
-	if (child.exitCode !== null || child.signalCode !== null) {
-		return Promise.resolve();
-	}
-	const pid = child.pid;
-	return new Promise<void>((resolveKill) => {
-		const timeout = setTimeout(() => {
-			forceKill(child, pid);
-		}, 2000);
-		child.once("exit", () => {
-			clearTimeout(timeout);
-			resolveKill();
-		});
-		if (pid !== undefined && process.platform !== "win32") {
-			try {
-				process.kill(-pid, "SIGTERM");
-				return;
-			} catch {
-				// Fall through to a direct kill if the group is already gone.
-			}
-		}
-		child.kill("SIGTERM");
-	});
+const killTree = async (child: ChildProcess): Promise<void> => {
+	signalTree(child, "SIGTERM");
+	if (await isGoneWithin(child, 2000)) return;
+	signalTree(child, "SIGKILL");
+	// A killed process holds its port until the system has ended it.
+	await isGoneWithin(child, 1000);
+	if (!hasExited(child)) await once(child, "exit");
 };
 
-const forceKill = (child: ChildProcess, pid: number | undefined): void => {
-	if (pid === undefined) {
-		child.kill("SIGKILL");
-		return;
+const isGoneWithin = async (
+	child: ChildProcess,
+	ms: number,
+): Promise<boolean> => {
+	const deadline = Date.now() + ms;
+	while (isTreeAlive(child)) {
+		if (Date.now() >= deadline) return false;
+		await delay(20);
 	}
-	if (process.platform === "win32") {
-		spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"]);
-		return;
-	}
+	return true;
+};
+
+const hasExited = (child: ChildProcess): boolean =>
+	child.exitCode !== null || child.signalCode !== null;
+
+const isTreeAlive = (child: ChildProcess): boolean => {
+	if (!hasExited(child)) return true;
+	if (child.pid === undefined || process.platform === "win32") return false;
 	try {
-		process.kill(-pid, "SIGKILL");
+		return process.kill(-child.pid, 0);
 	} catch {
-		child.kill("SIGKILL");
+		return false;
 	}
+};
+
+/**
+ * The child is started `detached`, so on POSIX it leads its own process group and a
+ * negative-PID signal reaches the runtime and anything it spawned. Windows has neither
+ * groups nor a SIGTERM that a process can handle, so `taskkill /T` ends the tree at once.
+ */
+const signalTree = (child: ChildProcess, name: "SIGTERM" | "SIGKILL"): void => {
+	if (child.pid !== undefined && process.platform !== "win32") {
+		try {
+			process.kill(-child.pid, name);
+			return;
+		} catch {
+			// Fall through to a direct kill if the group is already gone.
+		}
+	} else if (child.pid !== undefined) {
+		const args = ["/pid", String(child.pid), "/T", "/F"];
+		if (spawnSync("taskkill", args).status === 0) return;
+	}
+	child.kill(name);
 };
 
 const resolveRuntimePath = (): string => {
