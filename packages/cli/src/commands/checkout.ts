@@ -37,7 +37,7 @@ import {
 	createBranchFromPolicyOnCheckout,
 	envFlag,
 } from "./config.js";
-import { pullEnvBeforeHooks } from "./env.js";
+import { autoPullEnvAfterPin } from "./env.js";
 import { runLink as linkContextFile } from "./link.js";
 
 type CheckoutProps = CommonProps & {
@@ -98,6 +98,9 @@ export const builder = (argv: yargs.Argv) =>
 				describe:
 					"Create the named branch if it does not exist, then check it out. " +
 					"New branches start from the parent set in neon.ts, else the project's default branch. " +
+					"neon.ts is applied to a new branch, including its Functions. While none of the variables they require is set, " +
+					"and without --env, they are left out with a warning, as they are when they require a variable that " +
+					"only the new branch provides, such as DATABASE_URL. " +
 					"An existing branch is checked out unchanged.",
 				type: "boolean",
 				default: false,
@@ -267,7 +270,7 @@ export const handler = async (props: CheckoutProps) => {
 
 	// Bundle `env pull` so the branch-first loop is just link + checkout: the branch you
 	// checked out is immediately usable for local dev. `--no-env-pull` opts out.
-	const credentials = await pullEnvBeforeHooks(
+	await autoPullEnvAfterPin(
 		{
 			...props,
 			projectId,
@@ -284,16 +287,12 @@ export const handler = async (props: CheckoutProps) => {
 	// itself already succeeded.
 	const needsCreateAfter = created && hooks?.create?.after;
 	if (config && (hooks?.checkout?.after || needsCreateAfter)) {
-		const env = await resolveHookEnv(
-			config,
-			{
-				projectId,
-				branch: branchId,
-				...(props.apiKey ? { apiKey: props.apiKey } : {}),
-				...(props.apiHost ? { apiHost: props.apiHost } : {}),
-			},
-			credentials,
-		);
+		const env = await resolveHookEnv(config, {
+			projectId,
+			branch: branchId,
+			...(props.apiKey ? { apiKey: props.apiKey } : {}),
+			...(props.apiHost ? { apiHost: props.apiHost } : {}),
+		});
 		if (env) {
 			const branch = await buildHookBranch({
 				apiClient: props.apiClient,
@@ -513,7 +512,7 @@ const createCheckoutBranch = async (
 		...(props.apiKey ? { apiKey: props.apiKey } : {}),
 		...(props.apiHost ? { apiHost: props.apiHost } : {}),
 		...(props.color !== undefined ? { color: props.color } : {}),
-		...(props.env ? { env: props.env } : {}),
+		...(props.env !== undefined ? { env: props.env } : {}),
 	});
 	if (fromPolicy) {
 		return {
@@ -628,14 +627,14 @@ const resolveProjectId = async (props: CheckoutProps): Promise<string> => {
 		);
 	}
 
-	await linkContextFile({
+	const result = await linkContextFile({
 		...props,
 		yes: false,
 		clear: false,
 		checks: true,
 	});
 
-	const linked = readContextFile(props.contextFile);
+	const linked = result?.unpinned ?? readContextFile(props.contextFile);
 	if (!linked.projectId) {
 		throw new Error(
 			`Linking did not produce a project id. Re-run \`${getCliName()} checkout\` once the directory is linked.`,

@@ -349,8 +349,8 @@ describe("fetchEnvReusingSecrets", () => {
 
 	test("reports but does not revoke a leftover neon-env credential on a partial pull", async () => {
 		const { api, projectId } = seededFake();
-		const gatewayOnly = await api.createCredential(projectId, "br-main", {
-			scopes: ["ai_gateway:invoke"],
+		const storageOnly = await api.createCredential(projectId, "br-main", {
+			scopes: ["storage:read", "storage:write"],
 			principalType: "user",
 			name: "neon-env main",
 		});
@@ -360,7 +360,7 @@ describe("fetchEnvReusingSecrets", () => {
 			projectId,
 			branch: "main",
 			keys: ["NEON_AI_GATEWAY_TOKEN"],
-			env: { NEON_AI_GATEWAY_TOKEN: gatewayOnly.apiToken },
+			env: { NEON_AI_GATEWAY_TOKEN: storageOnly.apiToken },
 			revokeSuperseded: false,
 		});
 
@@ -369,7 +369,7 @@ describe("fetchEnvReusingSecrets", () => {
 			keys: ["NEON_AI_GATEWAY_TOKEN"],
 			fresh: ["NEON_AI_GATEWAY_TOKEN"],
 			revoked: [],
-			superseded: [gatewayOnly.tokenId],
+			superseded: [storageOnly.tokenId],
 		});
 		expect(callsTo(api, "revokeCredential")).toBe(0);
 	});
@@ -435,26 +435,14 @@ describe("fetchEnvReusingSecrets", () => {
 		expect(callsTo(api, "createCredential")).toBe(0);
 	});
 
-	test("keeps a legacy storage key shared by two checkouts when defaults appear", async () => {
+	test("revokes a leftover neon-env mint once defaults exist", async () => {
 		const { api, projectId } = mintFallbackFake();
-		const minted = await fetchEnvReusingSecrets(bothPolicy, {
+		const minted = await fetchEnvReusingSecrets(storagePolicy, {
 			api,
 			projectId,
 			branch: "main",
-			env: {},
-		});
-		const second = await fetchEnvReusingSecrets(storagePolicy, {
-			api,
-			projectId,
-			branch: "main",
-			env: {},
-			storageKeyPolicy: { create: "if-missing" },
 		});
 		expect(callsTo(api, "createCredential")).toBe(1);
-		expect(second.credential.storageKey).toBe("revealed");
-		expect(second.vars.AWS_ACCESS_KEY_ID).toBe(
-			minted.vars.AWS_ACCESS_KEY_ID,
-		);
 
 		const storageDefault = await api.createCredential(
 			projectId,
@@ -466,25 +454,21 @@ describe("fetchEnvReusingSecrets", () => {
 			},
 		);
 
-		await api.createCredential(projectId, "br-main", {
-			name: "Default AI gateway credential",
-			scopes: ["ai_gateway:invoke"],
-			principalType: "user",
-		});
-		const migrated = await fetchEnvReusingSecrets(bothPolicy, {
+		const migrated = await fetchEnvReusingSecrets(storagePolicy, {
 			api,
 			projectId,
 			branch: "main",
-			env: minted.vars,
+			env: { ...process.env, ...minted.vars },
 		});
 
 		expect(migrated.vars.AWS_ACCESS_KEY_ID).toBe(storageDefault.tokenId);
-		expect(migrated.credential.revoked).toEqual([]);
-		expect(callsTo(api, "revokeCredential")).toBe(0);
+		expect(migrated.credential.revoked).toEqual([
+			minted.vars.AWS_ACCESS_KEY_ID,
+		]);
 		const live = await api.listCredentials(projectId, "br-main");
 		expect(
-			live.find((c) => c.tokenId === second.vars.AWS_ACCESS_KEY_ID),
-		).toBeDefined();
+			live.find((c) => c.tokenId === minted.vars.AWS_ACCESS_KEY_ID),
+		).toBeUndefined();
 	});
 
 	test("mints when the branch has no platform defaults", async () => {

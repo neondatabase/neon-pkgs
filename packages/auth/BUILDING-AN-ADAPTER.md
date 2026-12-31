@@ -389,6 +389,7 @@ You get these without writing any code:
 |---|---|
 | Upstream URL composition + header forwarding | `handleAuthProxyRequest` |
 | Set-Cookie sanitization (Partitioned, SameSite, domain) | `handleAuthResponse` |
+| Redirects to a `callbackURL`, returned with their status and `Location` for the browser to follow | `handleAuthProxyRequest` |
 | Session-data cookie minting + signing | internal to `handleAuthProxyRequest` |
 | Session validation on protected routes | `processAuthMiddleware` |
 | OAuth `?code=` exchange + verifier cookie cleanup | internal to `processAuthMiddleware` |

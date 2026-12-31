@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 import chalk from "chalk";
 import {
 	BRANCH_ENV_KEYS,
@@ -16,12 +16,6 @@ import { getCliName } from "../utils/cli_name.js";
 import type { ResolvedBranchRef } from "../utils/enrichers.js";
 import type { EnvFileWrite, PullOutcome, StaleStorage } from "./env.js";
 
-export function reportStorageKeyCreated(): void {
-	process.stderr.write(
-		"Created a new Object Storage key. Existing keys stay active.\n",
-	);
-}
-
 /** Wide enough for the longest label ("Object Storage") plus a gutter, so blocks align. */
 const LABEL_WIDTH = 16;
 
@@ -31,9 +25,11 @@ export const row = (label: string, value: string): string =>
 /** Relative to `cwd` when the file is inside it, else absolute with the home directory as `~`. */
 export const displayPath = (file: string, cwd: string): string => {
 	const rel = relative(cwd, file);
-	if (rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) return rel;
+	if (rel !== "" && rel.split(sep, 1)[0] !== ".." && !isAbsolute(rel)) {
+		return rel;
+	}
 	const home = homedir();
-	return file.startsWith(`${home}/`) ? `~${file.slice(home.length)}` : file;
+	return file.startsWith(home + sep) ? `~${file.slice(home.length)}` : file;
 };
 
 const BRANCH_GROUP = "Branch";
@@ -99,13 +95,10 @@ export const formatPulledEnv = (
 	/** The cwd, or the neon.ts directory when the files come from `envFiles`. */
 	relativeTo: string,
 	branch?: ResolvedBranchRef,
+	/** ` --file <path>` when the pull had one, for the commands this names. */
+	fileFlag = "",
 ): string => {
-	const credential = outcome.credential;
-	const fresh = new Set(
-		credential?.fresh.filter(
-			(key) => groupOf(key) !== NEON_SERVICE_LABELS["object-storage"],
-		),
-	);
+	const fresh = new Set(outcome.credential?.fresh ?? []);
 	const count = outcome.written.length;
 	const source = branch ? ` from ${pulledBranch(branch)}` : "";
 	const files = outcome.files;
@@ -151,8 +144,8 @@ export const formatPulledEnv = (
 		lines.push(
 			row(
 				"Not pulled",
-				`Object Storage, to keep the AWS_* keys already in ${files.map(pathOf).join(", ")}. ` +
-					`Use \`${getCliName()} env pull -s object-storage\` to replace them.`,
+				`Object Storage, to keep the AWS_* variables already in ${files.map(pathOf).join(", ")}. ` +
+					`Use \`${getCliName()} env pull -s object-storage${fileFlag}\` to replace them.`,
 			),
 		);
 	}
@@ -167,20 +160,9 @@ export const formatPulledEnv = (
 		);
 	}
 	if (fresh.size > 0) {
-		lines.push("  * AI Gateway credential fetched");
+		lines.push("  * new credential value");
 	}
-	switch (credential?.storageKey) {
-		case "kept":
-			lines.push(
-				"Kept the local Object Storage key. No storage keys were rotated or revoked.",
-			);
-			break;
-		case "revealed":
-			lines.push(
-				"Reused an existing Object Storage key. No storage keys were rotated or revoked.",
-			);
-			break;
-	}
+	const credential = outcome.credential;
 	if (credential?.issued && credential.revoked.length > 0) {
 		lines.push(
 			`Revoked the credential it replaced (${credential.revoked.join(", ")}).`,

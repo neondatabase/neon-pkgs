@@ -43,6 +43,7 @@ you find yourself widening this package's exports so `packages/cli` can reach an
 | Location | Holds | May it read an env source or mutate anything remote? |
 | --- | --- | --- |
 | `internals/env-core/src/env.ts` | `fetchEnv`, `NEON_ENV_VAR_KEYS`, the `NeonEnv` shapes, `toEntries` | No |
+| `internals/env-core/src/function-base-url.ts` | `functionBaseUrl`, the hostname rule of a Function | Reads `process.env`, mutates nothing |
 | `internals/env-core/src/reuse-secrets.ts` | `fetchEnvReusingSecrets` | Yes — mints and revokes branch credentials |
 | `packages/env/src/lib/parse-env.ts` | `parseEnv` and its zod schemas | Reads `process.env`, mutates nothing |
 | `packages/env/src/index.ts` | The published surface: re-exports the pure parts of the two above | No |
@@ -65,8 +66,9 @@ Changing `internals/env-core` is not free — these all have to keep working:
 | `@neon/env` itself | `fetchEnv` / `toEntries`, re-exported from `src/index.ts` |
 | `neon-env run` / `neon-env export` (`src/lib/cli/`) | Injecting a branch's env into a subprocess without minting a credential per invocation |
 | `neon env pull`, `neon dev`, `neon link`, `neon checkout` (`packages/cli/src/dev/env.ts`) | The shared tiered resolver behind all four |
+| `@neon/vite` | `functionBaseUrl`, for the URLs in a build |
 
-Both consumers list it in `devDependencies` and bundle it, so it is compiled into each `dist`
+Every consumer lists it in `devDependencies` and bundles it, so it is compiled into each `dist`
 and resolves nothing at runtime.
 
 `@neon/config` is the only dependency it may take — both consumers already have it. Anything
@@ -90,9 +92,10 @@ sidecar file. Don't add one.
   that still exists on the branch, is not revoked or expired, and carries every scope the policy
   needs. A presence check is not enough: it cannot tell a real secret from a `.env.example`
   placeholder.
-- **Revocation is deliberately narrow.** Only the superseded gateway credential named by the
-  persisted token and issued as `neon-env <branch>` is eligible. Any storage scope excludes it
-  because another checkout can reuse the same key.
+- **Revocation is deliberately narrow.** Only credentials the persisted secrets named, and only
+  those minted under this package's own `neon-env <branch>` name. Anything else may belong to a
+  teammate, another checkout, or a deployed function, and nothing observable distinguishes those
+  from an orphan of our own. Widening this needs a very good argument.
 
 The call signature, since it is no longer documented anywhere a consumer can read:
 
@@ -110,8 +113,11 @@ const { vars, credential } = await fetchEnvReusingSecrets(config, {
 // credential.superseded — ids it replaced but left live (`revokeSuperseded: false`)
 ```
 
-`neon env pull --service` passes `revokeSuperseded: false` because a scoped pull can leave
-other variables untouched. `credential.superseded` identifies the gateway credential left live.
+`revokeSuperseded: false` is for a caller resolving a **subset** of a branch: object storage and
+the AI Gateway share one credential, so revoking the one your persisted secrets name can break a
+service the call is not rewriting. The cost is an orphaned credential, which is the safer of the
+two failures, and `credential.superseded` names it so the caller can report it rather than leave
+it invisible. `neon env pull --service` is why it exists.
 
 ## Testing this package
 

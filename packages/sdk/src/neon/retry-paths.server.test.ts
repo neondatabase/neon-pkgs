@@ -12,11 +12,13 @@ import { createNeonClient } from "./client.js";
 let server: Server;
 let baseUrl: string;
 const received: string[] = [];
+/** The `Authorization` header of each request in `received`. */
+const tokens: (string | undefined)[] = [];
 const DROP = 0;
 /** Failures to answer before a normal reply, per `METHOD path[?cursor=…]`. `DROP` closes the socket. */
 const failures = new Map<
 	string,
-	{ status: number; count: number; retryAfter: string }
+	{ status: number; count: number; retryAfter: string | undefined }
 >();
 
 const running: Operation = {
@@ -83,6 +85,7 @@ beforeAll(async () => {
 		const cursor = url.searchParams.get("cursor");
 		const key = `${req.method} ${url.pathname}${cursor ? `?cursor=${cursor}` : ""}`;
 		received.push(key);
+		tokens.push(req.headers.authorization);
 		req.resume();
 		req.on("end", () => {
 			const failure = failures.get(key);
@@ -94,7 +97,9 @@ beforeAll(async () => {
 				}
 				res.writeHead(failure.status, {
 					"content-type": "application/json",
-					"retry-after": failure.retryAfter,
+					...(failure.retryAfter === undefined
+						? {}
+						: { "retry-after": failure.retryAfter }),
 				});
 				res.end(JSON.stringify({ message: "unavailable" }));
 				return;
@@ -125,11 +130,17 @@ afterAll(async () => {
 
 beforeEach(() => {
 	received.length = 0;
+	tokens.length = 0;
 	failures.clear();
 });
 
 function fail(key: string, count: number, status = 503, retryAfter = "0") {
 	failures.set(key, { status, count, retryAfter });
+}
+
+/** Answer 401 without a `Retry-After`, as the Neon API does. */
+function rejectToken(key: string, count: number) {
+	failures.set(key, { status: 401, count, retryAfter: undefined });
 }
 
 describe("list pages", () => {
@@ -364,4 +375,135 @@ describe("readiness polls", () => {
 		expect(Date.now() - started).toBeLessThan(5_000);
 		expect(received).toEqual(["GET /projects/p-1/operations/op-1"]);
 	});
+});
+
+describe("a 401 to an OAuth token", () => {
+	const page = "GET /projects";
+	const create = "POST /projects/p-1/branches";
+
+	it("sends the request again after a second", async () => {
+		rejectToken(page, 1);
+		const neon = createNeonClient({ apiKey: "oauth-token", baseUrl });
+		const started = Date.now();
+
+		const { data, error } = await neon.projects.list().page();
+
+		expect(error).toBeUndefined();
+		expect(data?.items.map((project) => project.id)).toEqual(["p-1"]);
+		expect(received).toEqual([page, page]);
+		expect(Date.now() - started).toBeGreaterThanOrEqual(990);
+	});
+
+	it("waits the second even when `Retry-After` asks for less", async () => {
+		fail(page, 1, 401, "0");
+		const neon = createNeonClient({ apiKey: "oauth-token", baseUrl });
+		const started = Date.now();
+
+		const { error } = await neon.projects.list().page();
+
+		expect(error).toBeUndefined();
+		expect(received).toEqual([page, page]);
+		expect(Date.now() - started).toBeGreaterThanOrEqual(990);
+	});
+
+	it("sends a mutation again, since the API did not act on it", async () => {
+		rejectToken(create, 1);
+		const neon = createNeonClient({ apiKey: "oauth-token", baseUrl });
+
+		const { data, error } = await neon.branches.create(
+			{ projectId: "p-1", name: "dev" },
+			{ waitForReadiness: false },
+		);
+
+		expect(error).toBeUndefined();
+		expect(data?.id).toBe("br-1");
+		expect(received).toEqual([create, create]);
+	});
+
+	it("reads an `apiKey` function again for the second request", async () => {
+		rejectToken(page, 1);
+		let issued = 0;
+		const neon = createNeonClient({
+			apiKey: () => `oauth-token-${++issued}`,
+			baseUrl,
+		});
+
+		const { error } = await neon.projects.list().page();
+
+		expect(error).toBeUndefined();
+		expect(tokens).toEqual([
+			"Bearer oauth-token-1",
+			"Bearer oauth-token-2",
+		]);
+	});
+
+	it("returns a second 401, whatever `retries` allows", async () => {
+		rejectToken(page, 5);
+		const neon = createNeonClient({
+			apiKey: "oauth-token",
+			baseUrl,
+			retries: 4,
+		});
+
+		const { error } = await neon.projects.list().page();
+
+		expect(error?.kind).toBe("auth");
+		expect(received).toEqual([page, page]);
+	});
+
+	it("is recovered on an operation poll after a mutation", async () => {
+		const poll = "GET /projects/p-1/operations/op-1";
+		rejectToken(poll, 1);
+		const neon = createNeonClient({
+			apiKey: "oauth-token",
+			baseUrl,
+			wait: { pollIntervalMs: 1 },
+		});
+
+		const { error } = await neon.branches.create(
+			{ projectId: "p-1", name: "dev" },
+			{ waitForReadiness: true },
+		);
+
+		expect(error).toBeUndefined();
+		expect(received).toEqual([create, poll, poll]);
+	});
+
+	it("is returned at once with `retries: 0`", async () => {
+		rejectToken(page, 1);
+		const neon = createNeonClient({
+			apiKey: "oauth-token",
+			baseUrl,
+			retries: 0,
+		});
+
+		const { error } = await neon.projects.list().page();
+
+		expect(error?.kind).toBe("auth");
+		expect(received).toEqual([page]);
+	});
+
+	it("is returned, not turned into a timeout, when the deadline is under a second", async () => {
+		rejectToken(page, 1);
+		const neon = createNeonClient({
+			apiKey: "oauth-token",
+			baseUrl,
+			requestTimeoutMs: 900,
+		});
+
+		const { error } = await neon.projects.list().page();
+
+		expect(error?.kind).toBe("auth");
+		expect(received).toEqual([page]);
+	});
+});
+
+it("returns a 401 to a Neon API key at once", async () => {
+	rejectToken("GET /projects", 1);
+	const neon = createNeonClient({ apiKey: "napi_revoked", baseUrl });
+
+	const { error } = await neon.projects.list().page();
+
+	expect(error?.kind).toBe("auth");
+	expect(received).toEqual(["GET /projects"]);
 });

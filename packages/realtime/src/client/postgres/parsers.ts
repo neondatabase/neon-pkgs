@@ -82,6 +82,8 @@ export const postgresJsParsers: PostgreSQLParsers = defineParsers({
 });
 
 export interface PostgreSQLParserRegistry {
+	/** Whether comparison-sensitive decoding retains the built-in parser. */
+	isDefault(oid: number): boolean;
 	parse(oid: number, value: string | Uint8Array): unknown;
 }
 
@@ -98,6 +100,8 @@ export function createParserRegistry(
 	addParsers(parsers, overrides, overridden);
 
 	return Object.freeze({
+		isDefault: (oid: number) =>
+			parsers.get(oid) === nodePostgresParsers[oid],
 		parse(oid: number, value: string | Uint8Array): unknown {
 			const arrayType = postgresArrayTypes.get(oid);
 			if (

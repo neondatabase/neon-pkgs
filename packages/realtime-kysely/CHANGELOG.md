@@ -1,5 +1,35 @@
 # @neon/realtime-kysely
 
+## 0.3.0
+
+### Minor Changes
+
+- aaa2980: Add typed native subset callbacks and parent sources to server query handles.
+  Drizzle callbacks receive a prebound select builder and exposed parent fields;
+  Kysely callbacks use native typed column references. Each callback gets a fresh
+  builder over the reserved parent relation without a database connection.
+
+  Custom adapters can optionally supply native subset contexts; existing
+  preparation-only adapters remain supported. The official adapters now require
+  the core minor release containing the subset context types.
+
+### Patch Changes
+
+- 27f64ff: Docs: say where the Realtime endpoint URL and `db` come from. README examples use the endpoint URL instead of a `wss://live.neon.tech/...` placeholder and explain `db`, the `url` TSDoc notes that an `https:` URL is also accepted, and the `@neon/realtime` README lists its runtime dependencies.
+- Updated dependencies [aaa2980]
+- Updated dependencies [aaa2980]
+- Updated dependencies [aaa2980]
+- Updated dependencies [2a8cddc]
+- Updated dependencies [aaa2980]
+- Updated dependencies [aaa2980]
+- Updated dependencies [84cb577]
+- Updated dependencies [84cb577]
+- Updated dependencies [27f64ff]
+- Updated dependencies [080d984]
+- Updated dependencies [aaa2980]
+- Updated dependencies [1c71dec]
+  - @neon/realtime@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes

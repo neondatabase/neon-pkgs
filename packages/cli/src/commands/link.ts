@@ -41,7 +41,7 @@ import {
 	createBranch,
 	pickBranchInteractively,
 } from "../utils/branch_picker.js";
-import { getCliName } from "../utils/cli_name.js";
+import { getCliName, quoteFlagValue } from "../utils/cli_name.js";
 import {
 	listAllProjectBranches,
 	type ResolvedBranchRef,
@@ -52,7 +52,7 @@ import { writer } from "../writer.js";
 import { initCmd } from "./config.js";
 import { autoPullEnvAfterPin } from "./env.js";
 import { formatLinkSummary, type LinkSummaryView } from "./link_output.js";
-import { REGIONS } from "./projects.js";
+import { REGIONS_URL } from "./projects.js";
 
 const PROJECTS_LIST_LIMIT = 100;
 
@@ -64,6 +64,8 @@ export type LinkProps = CommonProps & {
 	projectName?: string;
 	regionId?: string;
 	branch?: string;
+	/** `--branch` names a branch to create, so the link itself pins another one. */
+	create?: boolean;
 	params?: string;
 	yes: boolean;
 	clear: boolean;
@@ -104,6 +106,18 @@ const nonInteractiveLinkHelp = (): string =>
 		.map((command) => `  ${command}`)
 		.join("\n");
 
+const nonInteractiveCreateHelp = (props: LinkProps): string => {
+	const link = `  ${getCliName()} link`;
+	const flags = sessionRetryFlags(props);
+	return [
+		`${link} -y${flags}`,
+		`  ${getCliName()} orgs list --output json`,
+		`  ${getCliName()} projects list --org-id <org-id> --output json`,
+		`${link} --project-id <project-id>${flags}`,
+		`${link} --org-id <org-id> --project-name <name> --region-id aws-us-east-2${flags}`,
+	].join("\n");
+};
+
 const orgScopedKeyHint =
 	"Organization-scoped API keys cannot list orgs; pass --org-id.";
 
@@ -136,6 +150,14 @@ export const builder = (argv: yargs.Argv) =>
 				describe:
 					"Branch name or ID to pin in the context (resolved to its name before writing).",
 				type: "string",
+			},
+			create: {
+				describe:
+					"Create the branch named by --branch if it does not exist, then check it out. " +
+					"New branches start from the parent set in neon.ts, else the project's default branch. " +
+					"An existing branch is checked out unchanged. Works with an existing project and with --project-name.",
+				type: "boolean",
+				default: false,
 			},
 			params: {
 				describe:
@@ -197,6 +219,10 @@ export const builder = (argv: yargs.Argv) =>
 				"Create a new project and link it",
 			],
 			[
+				"$0 link --org-id org-… --project-name my-app --region-id aws-us-east-2 --branch dev --create",
+				"Same, with a new branch dev checked out instead of the default branch",
+			],
+			[
 				"$0 link --branch-id br-…",
 				"Pin a branch in the already-linked project",
 			],
@@ -221,7 +247,11 @@ export const builder = (argv: yargs.Argv) =>
 		.strict();
 
 /** A verified link. `created` is true when the link created the project it pinned. */
-export type LinkResult = { created: boolean };
+export type LinkResult = {
+	created: boolean;
+	/** With `create`, an existing project is not pinned: the checkout does that with the branch. */
+	unpinned?: { projectId: string; orgId?: string };
+};
 
 /** Resolves to `undefined` when nothing was verified: `--clear`, `--no-checks`, or a declined re-link. */
 export const runLink = async (
@@ -238,6 +268,8 @@ export const runLink = async (
 	}
 
 	const inputs = parseInputs(props);
+	// It does not exist yet. `linkAndCreateBranch` creates it once the project is linked.
+	if (props.create) inputs.branch = undefined;
 	validateInputs(inputs);
 	const existing = readContextFile(props.contextFile);
 
@@ -263,7 +295,9 @@ export const runLink = async (
 				"Missing inputs and no interactive terminal for prompts.",
 				"",
 				"Use:",
-				nonInteractiveLinkHelp(),
+				props.create
+					? nonInteractiveCreateHelp(props)
+					: nonInteractiveLinkHelp(),
 				orgScopedKeyHint,
 			].join("\n"),
 		);
@@ -300,7 +334,102 @@ const nestedAppTarget = (props: LinkProps): LinkProps => {
 	return { ...props, contextFile: resolve(app.dir, CONTEXT_FILE) };
 };
 
-export const handler = (props: LinkProps) => runLink(nestedAppTarget(props));
+export const handler = async (props: LinkProps): Promise<void> => {
+	const target = nestedAppTarget(props);
+	await (props.create ? linkAndCreateBranch(target) : runLink(target));
+};
+
+// The CLI runs the whole command again after a login in the middle of it.
+let createdProjectId: string | undefined;
+
+const linkAndCreateBranch = async (props: LinkProps): Promise<void> => {
+	const { contextFile } = props;
+	const inputs = parseInputs(props);
+	const name = branchNameToCreate(props, inputs);
+	validateInputs({ ...inputs, branch: undefined });
+	const existing = readContextFile(contextFile);
+	const describesNewProject = Boolean(inputs.projectName || inputs.regionId);
+	const projectId =
+		createdProjectId ??
+		inputs.projectId ??
+		(describesNewProject ? undefined : existing.projectId);
+
+	// In an existing project, nothing is pinned until the branch exists.
+	let unpinned: LinkResult["unpinned"];
+	if (projectId && projectId === existing.projectId) {
+		if (inputs.orgId) await resolveOrgForProject(props, inputs, projectId);
+	} else {
+		const result = await runLink({
+			...props,
+			...(projectId ? { projectId } : {}),
+			// The checkout pulls the variables of the new branch.
+			deferEnvPull: true,
+		});
+		if (!result) return;
+		if (result.created) {
+			createdProjectId = readContextFile(contextFile).projectId;
+		}
+		unpinned = result.unpinned;
+	}
+
+	const { handler: checkout } = await import("./checkout.js");
+	const linked = readContextFile(contextFile);
+	const target = unpinned ?? linked;
+	const orgId = inputs.orgId ?? target.orgId;
+	// For the pull after a checkout, `config` is the path of a neon.ts.
+	const { config: _offerConfig, ...rest } = props;
+	try {
+		await checkout({
+			...rest,
+			projectId: projectId ?? target.projectId,
+			...(orgId ? { orgId } : {}),
+			id: name,
+			create: true,
+		});
+	} catch (error) {
+		const branch = contextBranch(linked);
+		if (
+			createdProjectId &&
+			contextBranch(readContextFile(contextFile)) === branch
+		) {
+			log.info(
+				"Project %s was created and is linked, on its branch %s. Fix the error below, then run `%s checkout %s --create%s`. The same `%s link` command would create a second project.",
+				createdProjectId,
+				branch,
+				getCliName(),
+				quoteFlagValue(name),
+				sessionRetryFlags({ ...props, create: false }),
+				getCliName(),
+			);
+		}
+		throw error;
+	}
+};
+
+const branchNameToCreate = (props: LinkProps, { branch }: Inputs): string => {
+	const name = branch?.trim();
+	if (!name) {
+		throw new Error(
+			`--create needs the name of the branch, such as \`${getCliName()} link --branch dev --create\`.`,
+		);
+	}
+	if (looksLikeBranchId(name)) {
+		throw new Error(
+			"--create needs a name for the new branch, not an ID. To pin an existing branch by its ID, leave out --create.",
+		);
+	}
+	if (props.clear) {
+		throw new Error(
+			"--create can't be used with --clear, which removes the link.",
+		);
+	}
+	if (!props.checks) {
+		throw new Error(
+			"--create can't be used with --no-checks, which makes no API calls.",
+		);
+	}
+	return name;
+};
 
 // ----------------------------------------------------------------------------
 // Input parsing & validation
@@ -384,21 +513,18 @@ const orgNeedsProjectError = (
 			`  ${getCliName()} link --org-id ${quoteFlagValue(orgId)} --project-id <project-id>${
 				inputs.branch
 					? ` --branch ${quoteFlagValue(inputs.branch)}`
-					: " --branch <name-or-id>"
+					: props.create
+						? ""
+						: " --branch <name-or-id>"
 			}${session}`,
 		].join("\n"),
 	);
 };
 
-export const quoteFlagValue = (value: string): string => {
-	if (/^[A-Za-z0-9_./:@-]+$/.test(value)) {
-		return value;
-	}
-	return `'${value.replace(/'/g, `'\\''`)}'`;
-};
-
 const sessionRetryFlags = (props: LinkProps): string => {
 	const flags: string[] = [];
+	const { branch } = props.create ? parseInputs(props) : {};
+	if (branch) flags.push(`--branch ${quoteFlagValue(branch)} --create`);
 	if (props.contextFile) {
 		flags.push(`--context-file ${quoteFlagValue(props.contextFile)}`);
 	}
@@ -646,8 +772,9 @@ const failWithBranchCandidates = (
 	const orgFlag = props.orgId
 		? ` --org-id ${quoteFlagValue(props.orgId)}`
 		: "";
+	const branchFlag = props.create ? "" : " --branch <name-or-id>";
 	throw new LinkInputError(
-		`${reason}\n  ${getCliName()} link -y${orgFlag} --project-id ${quoteFlagValue(projectId)} --branch <name-or-id>${sessionRetryFlags(props)}`,
+		`${reason}\n  ${getCliName()} link -y${orgFlag} --project-id ${quoteFlagValue(projectId)}${branchFlag}${sessionRetryFlags(props)}`,
 	);
 };
 
@@ -818,7 +945,7 @@ const resolveBranchFromList = async (
 		}
 		return resolution(only);
 	}
-	if (props.yes) {
+	if (props.yes || props.create) {
 		const def = branches.find((b: Branch) => b.default);
 		if (!def) {
 			return failWithBranchCandidates(
@@ -909,6 +1036,15 @@ const runNonInteractive = async (
 
 	// Link an explicitly named existing project.
 	if (inputs.projectId) {
+		const { projectId } = inputs;
+		if (props.create) {
+			const { orgId } = await resolveOrgForProject(
+				props,
+				inputs,
+				projectId,
+			);
+			return { created: false, unpinned: { projectId, orgId } };
+		}
 		const listBranches = branchListing(props, inputs.projectId);
 		const { orgId, projectName } = await resolveOrgForProject(
 			props,
@@ -1048,6 +1184,11 @@ const runInteractive = async (
 	});
 
 	if (action.type === "existing") {
+		if (props.create) {
+			const { projectId } = action;
+			await maybeOfferConfigInit(props);
+			return { created: false, unpinned: { projectId, orgId } };
+		}
 		const existing = readContextFile(props.contextFile);
 		const resolved = await resolvePinnedBranch(
 			props,
@@ -1082,7 +1223,7 @@ const runInteractive = async (
 
 	const projectName =
 		inputs.projectName ?? (await promptProjectName(action.suggestedName));
-	const regionId = inputs.regionId ?? (await promptRegion(props));
+	const regionId = inputs.regionId ?? (await promptRegion(props, orgId));
 	const created = await createProject(props, {
 		orgId,
 		name: projectName,
@@ -1223,8 +1364,21 @@ const promptProjectName = async (
 	return String(name).trim();
 };
 
-const promptRegion = async (props: LinkProps): Promise<string> => {
-	const regions = await fetchRegions(props);
+const promptRegion = async (
+	props: LinkProps,
+	orgId: string,
+): Promise<string> => {
+	const regions = await fetchRegions(props, orgId);
+	if (regions.length === 0) {
+		const { regionId } = await prompts({
+			onState: onPromptState,
+			type: "text",
+			name: "regionId",
+			message: `Region ID for the new project (${REGIONS_URL}):`,
+			initial: "aws-us-east-2",
+		});
+		return String(regionId).trim();
+	}
 	const defaultIndex = Math.max(
 		0,
 		regions.findIndex((r) => r.default),
@@ -1482,37 +1636,29 @@ const resolveYesInputs = async (
 	);
 };
 
-const fetchRegions = async (props: CommonProps): Promise<RegionResponse[]> => {
+// Organization API keys are not allowed to list regions, so a failure here must not stop the link.
+const fetchRegions = async (
+	props: CommonProps,
+	orgId: string,
+): Promise<RegionResponse[]> => {
 	try {
-		const { data } = await props.apiClient.getActiveRegions();
-		if (data.regions && data.regions.length > 0) {
-			return data.regions;
-		}
+		const { data } = await props.apiClient.getActiveRegions({
+			org_id: orgId,
+		});
+		return data.regions ?? [];
 	} catch (err) {
-		if (isNeonApiError(err)) {
-			log.debug(
-				"getActiveRegions failed (%s), falling back to the static region list.",
-				err.status ?? err.code ?? err.message,
-			);
-		} else {
-			const message = err instanceof Error ? err.message : String(err);
-			log.debug(
-				"getActiveRegions failed (%s), falling back to the static region list.",
-				message,
-			);
-		}
+		const reason = isNeonApiError(err)
+			? (err.status ?? err.code ?? err.message)
+			: err instanceof Error
+				? err.message
+				: String(err);
+		log.debug(
+			"getActiveRegions failed (%s), asking for the region ID.",
+			reason,
+		);
+		return [];
 	}
-	return staticRegionsFallback();
 };
-
-const staticRegionsFallback = (): RegionResponse[] =>
-	REGIONS.map((id) => ({
-		region_id: id,
-		name: id,
-		default: id === "aws-us-east-2",
-		geo_lat: "",
-		geo_long: "",
-	}));
 
 type CreatedProject = {
 	project: { id: string; name?: string; region_id?: string };
@@ -1621,7 +1767,7 @@ export const shouldOfferConfigInit = (input: {
 
 const maybeOfferConfigInit = async (
 	props: LinkProps,
-	summary: HumanSummary,
+	summary?: HumanSummary,
 ): Promise<void> => {
 	const dir = projectDir({
 		...(props.cwd ? { cwd: props.cwd } : {}),
@@ -1653,7 +1799,7 @@ const maybeOfferConfigInit = async (
 	// The neon.ts (and its deps) now exist — pull env again so the local .env
 	// reflects the policy, matching how `link` pulls when a project already ships
 	// a neon.ts. Only meaningful when a branch was pinned (same guard as finalize).
-	if (summary.branch && summary.projectId) {
+	if (summary?.branch && summary.projectId && !props.deferEnvPull) {
 		const { config: _offerConfig, ...rest } = props;
 		await autoPullEnvAfterPin(
 			{

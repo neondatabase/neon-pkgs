@@ -331,7 +331,7 @@ export const auth = async (
 			reject(
 				new SignInTimeoutError(
 					`Authentication timed out after ${formatWait(timeoutSeconds)}.\n${signInGuidance(
-						{ ...guidance, offerClaimable: false },
+						guidance,
 					)}`,
 				),
 			);

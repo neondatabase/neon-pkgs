@@ -1,5 +1,106 @@
 # @neon/tools
 
+## 4.1.1
+
+### Patch Changes
+
+- b10bdf0: When a project has no room for another root branch, creating a schema-only branch or restoring a snapshot now fails with a message that says which branches count toward the limit and how to make room. Before, it said only `root branches limit exceeded`. The `branches.delete` tool no longer says that root branches can't be deleted.
+- Updated dependencies [26bce2e]
+- Updated dependencies [b10bdf0]
+  - @neon/sdk@8.1.0
+  - @neon/effect@0.6.3
+
+## 4.1.0
+
+### Minor Changes
+
+- fc32a13: `branches.create` accepts `schema_only: true`, which copies the parent's schema without its rows. It works with `parent_id`, `parent_lsn`, `parent_timestamp`, and `compute`, and rejects `no_compute`.
+
+## 4.0.2
+
+### Patch Changes
+
+- 6163211: `resources.search`, `migrations.prepare` and `queryTuning.prepare` now retry their shared-projects and branch-creation requests: on `423`, `429` and `503`, and once when an OAuth token is rejected.
+- Updated dependencies [6163211]
+  - @neon/sdk@8.0.2
+  - @neon/effect@0.6.2
+
+## 4.0.1
+
+### Patch Changes
+
+- aaedecf: The `functions.customDomains.register` tool now explains when an organization-owned project is required and which TXT record to publish before registration if DNS verification is enforced.
+- Updated dependencies [aaedecf]
+  - @neon/sdk@8.0.1
+  - @neon/effect@0.6.1
+
+## 4.0.0
+
+### Major Changes
+
+- cccecff: Add `step` to Loki range queries in `neon.logs.loki.queryRange({ step })` and the `logs.loki.queryRange` tool. `LokiQueryRangeResponse.data` is now a union of `streams` and `matrix` results, with histogram series typed as `LokiMetricSeries`; check `data.resultType` (`result.data.data.resultType` for tool results) before reading `stream` or `metric` labels.
+
+### Patch Changes
+
+- Updated dependencies [cccecff]
+  - @neon/sdk@8.0.0
+  - @neon/effect@0.6.0
+
+## 3.4.2
+
+### Patch Changes
+
+- 1c5c5f9: `schema.describeTable` (`describe_table_schema` over MCP) now lists the indexes of a partitioned table and of a materialized view. It returned an empty `indexes` list for both.
+
+## 3.4.1
+
+### Patch Changes
+
+- 885fcaa: `docs.get` (`get_doc`) throws `NeonClientError` without a request when the slug doesn't start with a letter or digit or contains anything other than letters, digits, `/`, `-`, `_` and `.`, such as a percent escape, `?`, `#` or whitespace. Such a slug used to change the requested URL, so the tool threw a plain `Error` on neon.com's 400 or 403, or returned a different page.
+
+## 3.4.0
+
+### Minor Changes
+
+- aabbf16: `functions.deploy` accepts and returns `concurrency`, the per-instance WebSocket connection limit. On supported projects, you can change it without uploading a new bundle.
+
+### Patch Changes
+
+- Updated dependencies [aabbf16]
+  - @neon/sdk@7.25.0
+
+## 3.3.2
+
+### Patch Changes
+
+- 621f3d8: The `logs.loki.queryRange` tool description and `neon logs loki --help` now document `sum by (...) (count_over_time(...))` count queries and string metadata filters such as `{entity_type="pg_endpoint"} | log_source="postgres"`. The tool's output schema types the `matrix` that count queries return.
+
+## 3.3.1
+
+### Patch Changes
+
+- 656893f: `queries.listSlow` (`list_slow_queries`) returns only statements that ran in the selected database. Before, it ranked statements from every database on the compute, so another database's queries could fill the result.
+
+## 3.3.0
+
+### Minor Changes
+
+- 4eaacbb: Restore `config` on `functions.deploy` input and output schemas now that Functions config variables are enabled across Neon projects, and describe `environment` as write-only secret variables.
+
+## 3.2.2
+
+### Patch Changes
+
+- Updated dependencies [bee0bd2]
+  - @neon/sdk@7.24.1
+  - @neon/effect@0.5.20
+
+## 3.2.1
+
+### Patch Changes
+
+- bee0bd2: Clarify current log query and discovery choices in tool descriptions, input descriptions, and README.
+
 ## 3.2.0
 
 ### Minor Changes

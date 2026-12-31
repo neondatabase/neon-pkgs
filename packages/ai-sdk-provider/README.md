@@ -4,7 +4,7 @@ Community [Vercel AI SDK](https://ai-sdk.dev) provider for the [Neon](https://ne
 
 The Neon AI Gateway is **branch-scoped**: each Neon project branch gets its own gateway host, and a platform token authorizes requests for that branch. Use the same `neon(modelId)` API across the branch's text models; the provider selects Anthropic Messages, OpenAI Responses, or Chat Completions for each model. Embedding models use `neon.embeddingModel(modelId)`.
 
-Use canonical model ids such as `gpt-5-mini`, `llama-4-maverick`, and `gemini-3-flash`, matching [neon.com/models](https://neon.com/models). The typed catalog includes the known model ids, and arbitrary strings are accepted so newly available models work before the types update.
+`neon()` suggests canonical model ids from [neon.com/models](https://neon.com/models), such as `gpt-5-4-mini`, `llama-4-maverick`, and `gemini-3-flash`. `NeonKnownModelId` also includes retired ids so you can use them as keys when migrating stored model preferences.
 
 ## Install
 
@@ -31,7 +31,7 @@ import { generateText } from "ai";
 
 // Reads NEON_AI_GATEWAY_BASE_URL + NEON_AI_GATEWAY_TOKEN from the environment.
 const { text } = await generateText({
-  model: neon("gpt-5-mini"), // or "llama-4-maverick", "gemini-3-flash", …
+  model: neon("gpt-5-4-mini"), // or "llama-4-maverick", "gemini-3-flash", …
   prompt: "Summarize Postgres for me.",
 });
 ```
@@ -75,20 +75,21 @@ These rules apply on the Anthropic Messages and Chat Completions routes. The Res
 
 | Models | Dropped |
 | --- | --- |
-| Claude 4.7 and newer (`claude-opus-4-7`, `claude-opus-4-8`, `claude-opus-5`, `claude-sonnet-5`, `claude-fable-5`, `claude-fable-5-1`, `claude-fable-5-2`, `claude-haiku-5-5`, `claude-sonnet-5-5`) | `temperature`, `topP` |
+| Claude 4.7 and newer (`claude-opus-4-7`, `claude-opus-4-8`, `claude-opus-5`, `claude-sonnet-5`, `claude-fable-5`, `claude-fable-5-1`, `claude-fable-5-2`, `claude-haiku-5-5`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-opus-5-6`, `claude-sonnet-5-6`) | `temperature`, `topP` |
 | All Claude | `frequencyPenalty`, `presencePenalty`, `seed`, `reasoningEffort`, and `topP` when you set both `temperature` and `topP` (Anthropic accepts only one) |
 | `gpt-oss` | `frequencyPenalty`, `presencePenalty`, `seed`, `stopSequences` |
 | Qwen, Gemma | `frequencyPenalty`, `presencePenalty`, `seed` |
-| `glm-5-2`, `glm-5-3`, `glm-5-3-flash`, `kimi-k3`, `kimi-k3-1-pro` | `frequencyPenalty`, `presencePenalty` |
+| `glm-5-2`, `glm-5-3`, `glm-5-3-flash`, `glm-5-4`, `kimi-k3`, `kimi-k3-1-pro`, `kimi-k3-1-pro-fast` | `frequencyPenalty`, `presencePenalty` |
 | Grok, DeepSeek | `frequencyPenalty`, `presencePenalty` |
 | Meta Llama | `frequencyPenalty`, `presencePenalty`, `seed` |
 | `gemini-3-5-flash-lite`, `gemini-3-1-flash-image`, `gemini-3-pro-image` | `frequencyPenalty`, `presencePenalty` |
-| `gemini-3-6-flash` | `temperature`, `topP`, `frequencyPenalty`, `presencePenalty` |
-| `gemini-3-7-flash`, `gemini-3-8-flash`, `gemini-4-argon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-nano-banana-2-1` | `temperature`, `topP`, `frequencyPenalty`, `presencePenalty` |
-| Every other Gemini | nothing |
-| `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5-5`, `gpt-5-5-pro`, `gpt-5-6-luna`, `gpt-5-6-sol`, `gpt-5-6-terra`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6-1-sol`, `gpt-6-1-terra` (reported only; Responses strips these upstream) | `temperature`, `topP` |
+| `gemini-3-7-flash`, `gemini-3-8-flash`, `gemini-4-argon`, `gemini-4-carbon`, `gemini-4-neon` | `temperature`, `topP`, `frequencyPenalty`, `presencePenalty` |
+| `gemini-4-hydrogen`, `gemini-helium`, `gemini-nano-banana-2-1` | `temperature`, `topP`, `frequencyPenalty`, `presencePenalty`, `reasoningEffort` |
+| `gemini-nano-banana-3` | `temperature`, `topP`, `frequencyPenalty`, `presencePenalty`, `seed`, `reasoningEffort` |
+| Every other Gemini in the catalog | nothing |
+| `gpt-5-5`, `gpt-5-5-pro`, `gpt-5-6-luna`, `gpt-5-6-sol`, `gpt-5-6-terra`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6-1-sol`, `gpt-6-1-terra`, `gpt-6-2-astra`, `gpt-6-2-sol`, `gpt-6-3-astra` (reported only; Responses strips these upstream) | `temperature`, `topP` |
 
-On the Responses API, the gateway accepts `temperature` and `topP` only when reasoning effort is `none`, so the `gpt-*` rows describe each model's default effort. `gpt-6-astra`, `gpt-6-1-sol`, `gpt-5`, and `gpt-5-5-pro` don't accept effort `none`, so they never accept either parameter. The upstream OpenAI model drops both for every `gpt-5*` and `gpt-6*` id, even when reasoning effort is `none`.
+On the Responses API, the gateway accepts `temperature` and `topP` only when reasoning effort is `none`, so the `gpt-*` rows describe each model's default effort. `gpt-6-astra`, `gpt-6-1-sol`, `gpt-6-2-astra`, `gpt-6-2-sol`, `gpt-6-3-astra`, and `gpt-5-5-pro` don't accept effort `none`, so they never accept either parameter. The upstream OpenAI model drops both for every `gpt-5*` and `gpt-6*` id, even when reasoning effort is `none`.
 
 **`temperature` on a Claude 5 model therefore has no effect.** That is the gateway's behaviour, not a provider choice; sending it returns `does not support the temperature parameter`. Steer those models with Anthropic's own effort control instead — note that this is `effort`, not the OpenAI-style `reasoningEffort`, which every Claude id drops:
 
@@ -110,7 +111,7 @@ getNeonModelCapabilities('gpt-6-astra').supportsTemperature; // false
 getNeonModelCapabilities('glm-5-2').supportsPenalties; // false
 ```
 
-**The rules are per model, not per family.** Some Gemini ids reject penalties while their siblings accept them, and `gemini-3-6-flash`, `gemini-3-7-flash`, `gemini-3-8-flash`, `gemini-4-argon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, and `gemini-nano-banana-2-1` reject `temperature` and `topP` outright, so reading a row for "Gemini" is not enough; check the id. `reasoningEffort` is forwarded to every Gemini id, and the gateway currently answers it with a `400` on `gemini-4-argon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, and `gemini-nano-banana-2-1`, so leave it unset on those five. Every dropped-options table row was measured against the gateway rather than inherited from the upstream provider's own documentation, which disagrees in both directions.
+**The rules are per model, not per family.** Some Gemini ids reject penalties while their siblings accept them, and `gemini-3-7-flash`, `gemini-3-8-flash`, `gemini-4-argon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-helium`, `gemini-nano-banana-2-1`, and `gemini-nano-banana-3` reject `temperature` and `topP` outright, so reading a row for "Gemini" is not enough; check the id. Every dropped-options table row was measured against the gateway rather than inherited from the upstream provider's own documentation, which disagrees in both directions.
 
 A model none of these rules match is left untouched, so a brand-new id gets the gateway's own error rather than a guess. That is also why the table can lag: an id added since the last release inherits the permissive default until someone measures it.
 
@@ -169,7 +170,7 @@ There is no `generateImage()` image-model endpoint. Images come from two kinds o
 
 ### Gemini image models
 
-`gemini-3-pro-image`, `gemini-3-1-flash-image`, and `gemini-nano-banana-2-1` generate images directly. `generateText` and `streamText` return them in `result.files`:
+`gemini-3-pro-image`, `gemini-3-1-flash-image`, `gemini-nano-banana-2-1`, and `gemini-nano-banana-3` generate images directly. `gemini-nano-banana-3` returns `image/jpeg`, so take the file extension from `file.mediaType`. `generateText` and `streamText` return them in `result.files`:
 
 ```ts
 import { writeFile } from "node:fs/promises";
@@ -199,7 +200,7 @@ import { streamText } from "ai";
 import { neon } from "@neon/ai-sdk-provider";
 
 const result = streamText({
-  model: neon("gpt-5-mini"),
+  model: neon("gpt-5-4-mini"),
   prompt: "Generate an image of a red apple on a wooden table",
   tools: { image: neon.tools.imageGeneration({ partialImages: 3 }) },
 });
@@ -220,7 +221,7 @@ The gateway does not support stored Responses API items (`store: true`, `previou
 
 ```ts
 const first = await generateText({
-  model: neon("gpt-5-mini"),
+  model: neon("gpt-5-4-mini"),
   prompt: "Generate an image of a plain red square.",
   tools: { image_generation: neon.tools.imageGeneration({ outputFormat: "jpeg" }) },
 });
@@ -240,7 +241,7 @@ if (
 
 // Pass it back as image content, not as conversation history.
 await generateText({
-  model: neon("gpt-5-mini"),
+  model: neon("gpt-5-4-mini"),
   tools: { image_generation: neon.tools.imageGeneration({ outputFormat: "jpeg" }) },
   messages: [
     {
@@ -264,7 +265,7 @@ A failed call rejects with the AI SDK's `APICallError`, and `error.message` carr
 import { APICallError, generateText } from "ai";
 
 try {
-  await generateText({ model: neon("gpt-5-mini"), maxOutputTokens: 1, prompt });
+  await generateText({ model: neon("gpt-5-4-mini"), maxOutputTokens: 1, prompt });
 } catch (error) {
   if (APICallError.isInstance(error)) {
     error.message;      // "Invalid 'max_output_tokens': integer below minimum
@@ -275,6 +276,8 @@ try {
 ```
 
 The provider normalizes JSON error responses so the gateway's reason lands on `error.message`. Errors delivered inside an open stream and non-JSON responses keep the HTTP status line; inspect `error.responseBody` for their payload.
+
+On a `403`, `billing_country_required` means the organization needs a billing address. `region_restricted` means the model is unavailable in the organization's billing country. The error includes the billing steps for each plan. If the address is correct, choose an enabled open-weight model from the branch's `GET /v1/models` response. The catalog omits country-restricted models, so check the model ID there before retrying an unknown-model error.
 
 Requests that cannot work are refused before they leave, with `UnsupportedFunctionalityError`:
 

@@ -14,7 +14,11 @@ import {
 import { beforeAll, describe, expect, it } from "vitest";
 import { createNeon, neon } from "../src/index.js";
 import { NEON_EMBEDDING_MODEL_IDS } from "../src/lib/neon-embedding-options.js";
-import { assertGatewayEnv, withRateLimitRetry } from "./helpers.js";
+import {
+	assertGatewayEnv,
+	MATRIX_MODELS,
+	withRateLimitRetry,
+} from "./helpers.js";
 
 const PROMPT = "Reply with exactly the single word pong.";
 /**
@@ -261,9 +265,10 @@ describe("e2e — every currently enabled chat model on AI SDK 6 and 7", () => {
 	}
 
 	it("uses the Neon image-generation tool with AI SDK 7", async () => {
+		expect(modelIds).toContain(MATRIX_MODELS.openai);
 		const gotImage = await withRateLimitRetry(async () => {
 			const result = streamTextV7({
-				model: neon("gpt-5-mini"),
+				model: neon(MATRIX_MODELS.openai),
 				prompt: "Generate a simple red circle on a white background.",
 				tools: {
 					image_generation: neon.tools.imageGeneration({

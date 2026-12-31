@@ -352,6 +352,13 @@ export function isBodyReadFailure(error: unknown): boolean {
 }
 
 /**
+ * At the limit, creating the same branch without `init_source: "schema-only"` succeeds and
+ * copies the parent's rows, so the message warns against that way out.
+ */
+const explainRootBranchLimit = (apiMessage: string): string =>
+	`This project has reached its plan's limit on root branches, which are the branches without a parent_id. Schema-only branches and restored snapshots count toward it. To make room, list the branches and ask the user which root branch to delete, or upgrade the plan. The default branch, protected branches, and branches with children can't be deleted. A normal branch doesn't count toward the limit, but it copies the parent's rows, so don't use one in place of a schema-only branch unless the user agrees. Limits per plan: https://neon.com/docs/guides/branching-schema-only (API error: "${apiMessage}")`;
+
+/**
  * Build the right {@link NeonError} subclass from a raw client result. `error` is the
  * decoded error body (Neon `GeneralError`); `response` is present unless the failure was
  * transport-level.
@@ -382,8 +389,12 @@ export function toNeonError(
 	}
 
 	const parsed = readApiErrorBody(error);
-	const message =
+	const apiMessage =
 		parsed.message ?? `Neon API request failed with status ${status}.`;
+	const message =
+		parsed.code === "ROOT_BRANCHES_LIMIT_EXCEEDED"
+			? explainRootBranchLimit(apiMessage)
+			: apiMessage;
 	const init = {
 		status,
 		code: parsed.code,

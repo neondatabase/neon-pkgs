@@ -1,5 +1,23 @@
 # @neon/neon-js
 
+## 0.10.5
+
+### Patch Changes
+
+- Updated dependencies [691897f]
+- Updated dependencies
+- Updated dependencies [a9483dc]
+  - @neon/auth@0.10.1
+
+## 0.10.4
+
+### Patch Changes
+
+- Updated dependencies [dfd30cb]
+- Updated dependencies [3cf2480]
+- Updated dependencies [905a426]
+  - @neon/auth@0.10.0
+
 ## 0.10.3
 
 ### Patch Changes

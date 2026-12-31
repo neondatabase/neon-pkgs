@@ -17,13 +17,20 @@ const move = (rowId: string, afterRowId: string | null) =>
 function apply(
 	initial: readonly (readonly [string, number])[],
 	changes: readonly LiveQueryChange<Row>[],
+	allowMissingRemovals = false,
 ) {
 	const rowIds = new Map(initial);
 	const keys = new Map(initial.map(([rowId, id]) => [id, rowId]));
 	const collection = new Map(
 		initial.map(([, id]) => [id, { id, title: `${id}` }]),
 	);
-	const plan = planBatch(rowIds, keys, changes, (row) => row.id);
+	const plan = planBatch(
+		rowIds,
+		keys,
+		changes,
+		(row) => row.id,
+		allowMissingRemovals,
+	);
 	// Planning changes nothing; only commit records the new ownership.
 	expect([...rowIds]).toEqual(initial);
 	for (const write of plan.writes) {
@@ -153,6 +160,24 @@ describe("planBatch", () => {
 			"Realtime deleted an unknown row ID: a",
 		);
 		expect(plan([put("x", 2), remove("x")]).writes).toEqual([]);
+	});
+
+	it("tolerates missing on-demand removals while preserving intra-batch transitions", () => {
+		const { rowIds, collection } = apply(
+			[["a", 1]],
+			[
+				remove("unseen"),
+				put("temporary", 2),
+				remove("temporary"),
+				remove("returning"),
+				put("returning", 3),
+				remove("a"),
+				remove("a"),
+			],
+			true,
+		);
+		expect(rowIds).toEqual({ returning: 3 });
+		expect(collection).toEqual([{ id: 3, title: "3" }]);
 	});
 
 	it("ignores moves", () => {

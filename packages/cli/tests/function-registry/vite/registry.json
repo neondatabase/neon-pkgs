@@ -1,0 +1,18 @@
+{
+	"templates": [
+		{
+			"id": "hello",
+			"title": "Hello",
+			"description": "Greets the signed-in user.",
+			"path": "hello/template.json",
+			"categories": ["first-party"]
+		},
+		{
+			"id": "photo-upload",
+			"title": "Photo upload",
+			"description": "Private photos for each user.",
+			"path": "photo-upload/feature.json",
+			"categories": ["first-party"]
+		}
+	]
+}

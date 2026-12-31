@@ -205,6 +205,16 @@ export type BranchRefProps = {
 	id?: string | number;
 };
 
+export const refOfListed = (listed: Branch): ResolvedBranchRef => ({
+	branchId: listed.id,
+	branchName: listed.name ?? listed.id,
+	usedDefault: false,
+	isDefault: listed.default === true,
+	isProtected: listed.protected === true,
+	...(listed.parent_id ? { parentId: listed.parent_id } : {}),
+	...(listed.expires_at ? { expiresAt: listed.expires_at } : {}),
+});
+
 export const resolveBranchRef = async (
 	props: BranchRefProps,
 ): Promise<ResolvedBranchRef> => {
@@ -215,30 +225,13 @@ export const resolveBranchRef = async (
 		props.projectId,
 	);
 
-	const listingFields = (
-		listed: Branch,
-	): Pick<
-		ResolvedBranchRef,
-		"isDefault" | "isProtected" | "parentId" | "expiresAt"
-	> => ({
-		isDefault: listed.default === true,
-		isProtected: listed.protected === true,
-		...(listed.parent_id ? { parentId: listed.parent_id } : {}),
-		...(listed.expires_at ? { expiresAt: listed.expires_at } : {}),
-	});
-
 	if (branch) {
 		const ref = branch.toString();
 		const found = looksLikeBranchId(ref)
 			? branches.find((b: Branch) => b.id === ref)
 			: branches.find((b: Branch) => b.name === ref);
 		if (found) {
-			return {
-				branchId: found.id,
-				branchName: found.name ?? found.id,
-				usedDefault: false,
-				...listingFields(found),
-			};
+			return refOfListed(found);
 		}
 		// A `br-…` id absent from the listing is still usable as an id (trust it like
 		// branchIdResolve does); only an unresolved *name* is a genuine error.
@@ -256,12 +249,7 @@ export const resolveBranchRef = async (
 	if (!defaultBranch) {
 		throw new Error("No default branch found");
 	}
-	return {
-		branchId: defaultBranch.id,
-		branchName: defaultBranch.name ?? defaultBranch.id,
-		usedDefault: true,
-		...listingFields(defaultBranch),
-	};
+	return { ...refOfListed(defaultBranch), usedDefault: true };
 };
 
 export const resolveSingleDatabase = async (props: {

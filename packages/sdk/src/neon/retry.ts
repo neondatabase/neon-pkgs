@@ -1,7 +1,7 @@
 /**
- * Retry-with-backoff for the statuses Neon documents as always safe to replay, and for
- * reads whose connection dropped before a response. The raw layer does no retries; the
- * ergonomic client opts in via `retries`.
+ * Retry-with-backoff for the statuses Neon documents as always safe to replay, for reads
+ * whose connection dropped before a response, and once for a rejected OAuth token. The raw
+ * layer does no retries; the ergonomic client opts in via `retries`.
  *
  * The scheduling decisions are pure functions so they can be tested directly, without
  * fake timers or a stopwatch: {@link parseRetryAfterMs} reads the header,
@@ -35,6 +35,17 @@ function droppedRead(result: RawOutcome): boolean {
 		result.request?.method === "GET" &&
 		DROPPED_CONNECTION.has(describeTransportFailure(result.error))
 	);
+}
+
+// The Neon API sometimes answers 401 to a valid OAuth token and accepts the same token a
+// moment later. It did not act on the request, so a mutation is safe to send again too.
+const REJECTED_TOKEN_WAIT_MS = 1_000;
+
+// A Neon API key (`napi_…`) is left out: a 401 to one means it is wrong or revoked.
+function rejectedOAuthToken(result: RawOutcome): boolean {
+	if (result.response?.status !== 401) return false;
+	const authorization = result.request?.headers.get("authorization") ?? "";
+	return /^Bearer (?!napi_)/.test(authorization);
 }
 
 /** Ceiling on generated backoff, and on how long a `Retry-After` is worth honouring. */
@@ -95,8 +106,18 @@ export function parseRetryAfterMs(
 	return Math.max(0, at - now);
 }
 
-/** Exponential backoff with full jitter: base 250ms, capped at {@link MAX_RETRY_WAIT_MS}. */
-export function backoffMs(attempt: number, random = Math.random): number {
+/** Exponential backoff capped at {@link MAX_RETRY_WAIT_MS}. */
+export function backoffMs(
+	attempt: number,
+	status: number | undefined,
+	random = Math.random,
+): number {
+	// A compute restart can hold the project lock for seconds. Full jitter can
+	// spend both default retries before the operation has a chance to finish.
+	if (status === 423) {
+		const ceiling = Math.min(MAX_RETRY_WAIT_MS, 2_000 * 2 ** attempt);
+		return (ceiling / 2) * (1 + random());
+	}
 	const ceiling = Math.min(MAX_RETRY_WAIT_MS, 250 * 2 ** attempt);
 	return random() * ceiling;
 }
@@ -114,17 +135,18 @@ export function nextRetryDelayMs(
 	attempt: number,
 	retryAfterMs: number | undefined,
 	remainingMs: number,
+	status: number | undefined,
 	random?: () => number,
 ): number | undefined {
-	const wait = retryAfterMs ?? backoffMs(attempt, random);
+	const wait = retryAfterMs ?? backoffMs(attempt, status, random);
 	if (wait > MAX_RETRY_WAIT_MS) return undefined;
 	if (wait >= remainingMs) return undefined;
 	return wait;
 }
 
 /**
- * Run `exec` up to `retries + 1` times, retrying only on `423`, `429` and `503`, and on a
- * `GET` whose connection dropped before a response.
+ * Run `exec` up to `retries + 1` times, retrying only on `423`, `429` and `503`, on a
+ * `GET` whose connection dropped before a response, and once on a `401` to an OAuth token.
  * Non-retryable errors and successes return immediately, as does a cancelled deadline —
  * the caller inspects {@link Deadline.source} to tell cancellation from the last result.
  */
@@ -134,26 +156,35 @@ export async function withRetries<T extends RawOutcome>(
 	deadline: Deadline,
 ): Promise<T> {
 	let attempt = 0;
+	let resentToken = false;
 	for (;;) {
 		const result = await exec();
 		const status = result.response?.status;
+		const rejectedToken: boolean =
+			!resentToken && rejectedOAuthToken(result);
 		const retryable =
 			(status !== undefined && RETRYABLE_STATUS.has(status)) ||
-			droppedRead(result);
+			droppedRead(result) ||
+			rejectedToken;
 		if (!result.error || !retryable || attempt >= retries) return result;
 		if (deadline.source()) return result;
 
+		const retryAfterMs = parseRetryAfterMs(
+			result.response?.headers.get("retry-after"),
+			Date.now(),
+		);
 		const wait = nextRetryDelayMs(
 			attempt,
-			parseRetryAfterMs(
-				result.response?.headers.get("retry-after"),
-				Date.now(),
-			),
+			rejectedToken
+				? Math.max(REJECTED_TOKEN_WAIT_MS, retryAfterMs ?? 0)
+				: retryAfterMs,
 			deadline.remainingMs(),
+			status,
 		);
 		if (wait === undefined) return result;
 
 		if ((await delay(wait, deadline.signal)) === "cancelled") return result;
 		attempt += 1;
+		resentToken ||= rejectedToken;
 	}
 }

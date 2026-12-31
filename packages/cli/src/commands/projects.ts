@@ -43,15 +43,9 @@ export const RECOVERABLE_PROJECT_FIELDS = [
 	"created_at",
 ] as const;
 
-export const REGIONS = [
-	"aws-us-west-2",
-	"aws-ap-southeast-1",
-	"aws-ap-southeast-2",
-	"aws-eu-central-1",
-	"aws-us-east-2",
-	"aws-us-east-1",
-	"azure-eastus2",
-];
+export const REGIONS_URL = "https://neon.com/docs/introduction/regions";
+
+export const REGION_ID_DESCRIPTION = `The region ID, such as aws-us-east-2. Available regions: ${REGIONS_URL}`;
 
 const PROJECTS_LIST_LIMIT = 100;
 
@@ -121,7 +115,7 @@ export const builder = (argv: yargs.Argv) => {
 						type: "string",
 					},
 					"region-id": {
-						describe: `The region ID. Possible values: ${REGIONS.join(", ")}`,
+						describe: REGION_ID_DESCRIPTION,
 						type: "string",
 					},
 					"org-id": {

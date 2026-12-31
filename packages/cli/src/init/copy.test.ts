@@ -13,7 +13,6 @@ describe("unattendedUnauthedNext", () => {
 				guidance,
 				link: "neon link --org-id org-1",
 				deferred: true,
-				claimable: true,
 			}),
 		).toEqual([
 			"Authenticate the CLI, then link the project.",
@@ -23,16 +22,33 @@ describe("unattendedUnauthedNext", () => {
 		]);
 	});
 
-	it("leaves out Claimable Neon where `claim create` would refuse the directory", () => {
-		const next = (claimable: boolean) =>
+	it("leaves out Claimable Neon when no `claim create` command is given", () => {
+		const next = (claimCreate?: string) =>
 			unattendedUnauthedNext({
 				guidance,
 				link: "neon link",
 				deferred: false,
-				claimable,
+				claimCreate,
 			}).join("\n");
-		expect(next(true)).toContain("neon claim create");
-		expect(next(false)).not.toContain("claim create");
+		expect(next("neon claim create")).toContain("neon claim create");
+		expect(next()).not.toContain("claim create");
+	});
+
+	it("offers the given `claim create` command after the deferred link", () => {
+		expect(
+			unattendedUnauthedNext({
+				guidance,
+				link: "neon link --project-name app --region-id aws-us-east-1",
+				deferred: true,
+				claimCreate:
+					"neon claim create --project-name app --region-id aws-us-east-1",
+			}).slice(-4),
+		).toEqual([
+			"neon link --project-name app --region-id aws-us-east-1",
+			"",
+			"Or create a claimable project without an account. It expires in 72 hours unless claimed.",
+			"neon claim create --project-name app --region-id aws-us-east-1",
+		]);
 	});
 });
 

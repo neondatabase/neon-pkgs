@@ -341,6 +341,24 @@ describe("concurrent invocations", () => {
 });
 
 describe("a 401 from the Neon API", () => {
+	it("keeps the session when the token is accepted a moment later", async () => {
+		const before = seedCredentials();
+		api.rejectNext();
+
+		const result = await runCli();
+
+		expect({ code: result.code, stderr: result.stderr }).toEqual({
+			code: 0,
+			stderr: "",
+		});
+		expect(api.seenTokens()).toEqual([
+			before.access_token,
+			before.access_token,
+		]);
+		expect(oauth.refreshAttempts()).toBe(0);
+		expect(readStored()).toEqual(before);
+	});
+
 	it("is recovered by refreshing, not by deleting the credentials", async () => {
 		const before = seedCredentials();
 		api.reject(before.access_token as string);
@@ -511,6 +529,88 @@ describe("no usable credential and no terminal, outside CI", () => {
 			result.stderr.indexOf("Not signed in:"),
 		);
 		expect(matchErrorCode(message)).toBe("NOT_SIGNED_IN");
+	});
+
+	it("keeps the project name and region `link` was given in the claim create command", async () => {
+		const cwd = mkdtempSync(join(configDir, "app-"));
+
+		const result = await runCli(
+			[
+				"link",
+				"--project-name",
+				"my app",
+				"--region-id",
+				"aws-eu-central-1",
+			],
+			noTerminal(),
+			cwd,
+		);
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(
+			"Or create a temporary project without an account: `neon claim create --project-name 'my app' --region-id aws-eu-central-1` (it expires in 72 hours unless claimed)",
+		);
+	});
+
+	it("offers no claim create to `link` with account flags", async () => {
+		const cwd = mkdtempSync(join(configDir, "app-"));
+
+		const result = await runCli(
+			[
+				"link",
+				"--org-id",
+				"org-example",
+				"--project-name",
+				"app",
+				"--region-id",
+				"aws-eu-central-1",
+			],
+			noTerminal(),
+			cwd,
+		);
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain("Not signed in:");
+		expect(result.stderr).not.toContain("claim create");
+	});
+
+	it("offers no claim create to `link` in a directory that pins an organization", async () => {
+		const cwd = mkdtempSync(join(configDir, "app-"));
+		writeFileSync(
+			join(cwd, ".neon"),
+			JSON.stringify({ orgId: "org-example" }),
+		);
+
+		const result = await runCli(
+			[
+				"link",
+				"--project-name",
+				"app",
+				"--region-id",
+				"aws-eu-central-1",
+			],
+			noTerminal(),
+			cwd,
+		);
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain("Not signed in:");
+		expect(result.stderr).not.toContain("claim create");
+	});
+
+	it("leaves another command's --region-id out of the claim create command", async () => {
+		const cwd = mkdtempSync(join(configDir, "app-"));
+
+		const result = await runCli(
+			["vpc", "endpoint", "list", "--region-id", "aws-eu-central-1"],
+			noTerminal(),
+			cwd,
+		);
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(
+			"Or create a temporary project without an account: `neon claim create` (it expires in 72 hours unless claimed)",
+		);
 	});
 
 	it("gives a coding agent the same error", async () => {

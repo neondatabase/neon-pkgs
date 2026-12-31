@@ -8,6 +8,14 @@ import { getCliName } from "../utils/cli_name.js";
 export const INIT_SUBTITLE =
 	"Set up coding agents and this directory for Neon.";
 
+export const APP_MESSAGE = "This directory is empty. What do you want to do?";
+export const APP_CREATE_TITLE = "Create a full-stack app";
+export const APP_CREATE_DESCRIPTION =
+	"Copy a starter app into this directory, then install it and link a project.";
+export const APP_SKIP_TITLE = "Only set up Neon here";
+export const APP_SKIP_DESCRIPTION =
+	"Set up coding agents, link a project, and add neon.ts, without app files.";
+
 export const MODE_MESSAGE = "How would you like to set up Neon?";
 export const MODE_RECOMMENDED_TITLE = "Recommended setup";
 export const MODE_RECOMMENDED_DESCRIPTION =
@@ -169,23 +177,31 @@ export const PROGRESS = {
 
 /**
  * `guidance` is `signInGuidance` for this environment without Claimable Neon, which init
- * offers in its own block. `deferred` is true when init was given account flags, so `link`
+ * offers in its own block. `deferred` is true when init was given link flags, so `link`
  * carries them.
  */
 export const unattendedUnauthedNext = (input: {
 	guidance: string;
 	link: string;
 	deferred: boolean;
-	/** `claim create` refuses a directory that pins a project or an organization. */
-	claimable: boolean;
+	/** The `claim create` command to offer; omitted leaves Claimable Neon out. */
+	claimCreate?: string;
 }): string[] => {
-	const cli = getCliName();
 	const signIn = input.guidance.split("\n");
+	const claimable =
+		input.claimCreate !== undefined
+			? [
+					"",
+					"Or create a claimable project without an account. It expires in 72 hours unless claimed.",
+					input.claimCreate,
+				]
+			: [];
 	if (input.deferred) {
 		return [
 			"Authenticate the CLI, then link the project.",
 			...signIn,
 			input.link,
+			...claimable,
 		];
 	}
 	return [
@@ -194,13 +210,7 @@ export const unattendedUnauthedNext = (input: {
 		...signIn,
 		"Then link a project:",
 		input.link,
-		...(input.claimable
-			? [
-					"",
-					"Or create a claimable project without an account. It expires in 72 hours unless claimed.",
-					`${cli} claim create`,
-				]
-			: []),
+		...claimable,
 	];
 };
 
@@ -228,6 +238,11 @@ export const offlinePinNext = (input: {
 export const skippedLinkNext = (): string[] => [
 	"To connect this directory to a Neon project:",
 	`${getCliName()} link`,
+];
+
+export const createAppNext = (command: string): string[] => [
+	"To add a full-stack app to this directory:",
+	command,
 ];
 
 export const newConfigNext = (input: {

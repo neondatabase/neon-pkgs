@@ -1,4 +1,6 @@
 import {
+	chmodSync,
+	cpSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -9,8 +11,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertFunctionEnv } from "@neon/config";
-import { loadConfigFromFile } from "@neon/config-runtime";
+import { assertFunctionEnv, resolveConfig } from "@neon/config";
+import { loadConfigFromFile, PINNED_UV_VERSION } from "@neon/config-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { takeCommandSuccessExtras } from "../analytics";
 import { renderNeonConfig } from "../config_template";
@@ -39,10 +41,17 @@ describe("functions new", () => {
 	});
 
 	afterEach(() => {
+		// fakeUv() points NEON_UV into the workspace removed below.
+		vi.unstubAllEnvs();
 		rmSync(workspace, { recursive: true, force: true });
 	});
 
 	const read = (path: string) => readFileSync(join(workspace, path), "utf8");
+	const install = (name: string, version: string) => {
+		const dir = join(workspace, "node_modules", name);
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "package.json"), JSON.stringify({ version }));
+	};
 	const run = (options: Omit<ScaffoldFromTemplateOptions, "interactive">) =>
 		scaffoldFromTemplate({
 			cwd: workspace,
@@ -84,6 +93,28 @@ describe("functions new", () => {
 		);
 	});
 
+	it("names the project's own dev command with @neon/vite, only when experiments are on", async () => {
+		const manifest = (dependencies: Record<string, string>) =>
+			writeFileSync(
+				join(workspace, "package.json"),
+				JSON.stringify({ dependencies, scripts: { dev: "vite" } }),
+			);
+		const next = async (slug: string) => {
+			const result = await run({ template: "notes", slug });
+			return result.cancelled ? [] : result.next;
+		};
+		manifest({ "@neon/vite": "1.0.0" });
+		expect(await next("one")).toContain("neon dev");
+
+		vi.stubEnv("NEON_EXPERIMENTAL", "1");
+		const own = await next("two");
+		// The test does not run in the project, so the command goes there first.
+		expect(own.join("\n")).toMatch(/^cd \S+ && \w+ run dev$/m);
+		expect(own).not.toContain("neon dev");
+		manifest({ vite: "8.0.0" });
+		expect(await next("three")).toContain("neon dev");
+	});
+
 	it("uses the recommended operations and an operation's own route", async () => {
 		const result = await run({ template: "notes" });
 
@@ -99,7 +130,6 @@ describe("functions new", () => {
 		expect(result).toMatchObject({
 			environment: ["MAILER_API_KEY"],
 			dependencies: ["mailer-sdk@1.2.3"],
-			installed: false,
 		});
 		expect(result.cancelled === false && result.nextSteps[0]).toMatch(
 			/Install the template's dependencies: `.* -E mailer-sdk@1\.2\.3`/,
@@ -388,6 +418,123 @@ describe("functions new", () => {
 		);
 	});
 
+	it.each([
+		[
+			"newer",
+			"^9.0.0",
+			"9.1.0",
+			"mailer-sdk 9.1.0 (the template has 1.2.3)",
+		],
+		["the same", "1.2.3", "1.2.3", "mailer-sdk 1.2.3"],
+		[
+			"not installed",
+			"^9.0.0",
+			undefined,
+			"mailer-sdk ^9.0.0 (the template has 1.2.3)",
+		],
+		[
+			"a URL, which can hold a token",
+			"git+https://token@example.com/mailer.git",
+			undefined,
+			"mailer-sdk (the template has 1.2.3)",
+		],
+		[
+			"a local one, whose range is no version",
+			"workspace:*",
+			undefined,
+			"mailer-sdk (the template has 1.2.3)",
+		],
+	])("keeps a package that the project has: %s", async (_, declared, installed, kept) => {
+		const manifest = JSON.stringify({
+			devDependencies: { "mailer-sdk": declared },
+		});
+		writeFileSync(join(workspace, "package.json"), manifest);
+		if (installed) install("mailer-sdk", installed);
+		const calls: string[][] = [];
+		const result = await run({
+			template: "mailer",
+			install: true,
+			run: async (_pm, args) => {
+				calls.push(args);
+				return { ok: true };
+			},
+		});
+		if (result.cancelled) throw new Error("unexpected cancel");
+		expect(calls).toEqual([]);
+		expect(read("package.json")).toBe(manifest);
+		expect(result.dependencies).toEqual([]);
+		expect(result.nextSteps.join()).not.toContain("mailer-sdk");
+		expect(result.next.some((step) => / install$/.test(step))).toBe(
+			installed === undefined,
+		);
+		expect(formatNewFunctionDone(result)).toContain(
+			`  Kept       ${kept}\n`,
+		);
+	});
+
+	it("installs into the package.json that it creates next to neon.ts, whatever the one above has", async () => {
+		const app = join(workspace, "app");
+		mkdirSync(app);
+		writeFileSync(
+			join(workspace, "package.json"),
+			JSON.stringify({ dependencies: { "mailer-sdk": "^9.0.0" } }),
+		);
+		const calls: string[] = [];
+		const options = {
+			template: "mailer",
+			cwd: app,
+			run: async (_pm: string, args: string[]) => {
+				calls.push(args.join(" "));
+				return { ok: true as const };
+			},
+		};
+		expect(await run({ ...options, install: false })).toMatchObject({
+			dependencies: [],
+		});
+		rmSync(app, { recursive: true });
+		mkdirSync(app);
+		const result = await run({ ...options, install: true });
+		expect(existsSync(join(app, "package.json"))).toBe(true);
+		expect(result).toMatchObject({
+			dependencies: ["mailer-sdk@1.2.3"],
+			kept: [],
+		});
+		expect(calls.join("\n")).toContain("mailer-sdk@1.2.3");
+	});
+
+	it("keeps a package of the package.json that an install would change", async () => {
+		const app = join(workspace, "app");
+		mkdirSync(app);
+		writeFileSync(join(app, "neon.ts"), read("neon.ts"));
+		writeFileSync(
+			join(workspace, "package.json"),
+			JSON.stringify({ peerDependencies: { "mailer-sdk": "^9.0.0" } }),
+		);
+		const result = await run({ template: "mailer", cwd: app });
+		expect(result).toMatchObject({
+			dependencies: [],
+			kept: [{ name: "mailer-sdk", version: "^9.0.0" }],
+		});
+	});
+
+	it("keeps an older package too, and says how to upgrade it", async () => {
+		writeFileSync(
+			join(workspace, "package.json"),
+			JSON.stringify({ dependencies: { "mailer-sdk": "^1.0.0" } }),
+		);
+		install("mailer-sdk", "1.0.4");
+		const result = await run({ template: "mailer", install: true });
+		if (result.cancelled) throw new Error("unexpected cancel");
+		const step =
+			/The template was made for a newer mailer-sdk\. If it fails: `?.* -E mailer-sdk@1\.2\.3/;
+		expect(result.nextSteps.join("\n")).toMatch(step);
+		const text = formatNewFunctionDone(result);
+		expect(text).toContain(
+			"  Kept       mailer-sdk 1.0.4 (the template has 1.2.3)\n",
+		);
+		expect(text).toMatch(step);
+	});
+
 	it("leaves installs to Next: without a terminal, even when it creates neon.ts", async () => {
 		rmSync(join(workspace, "neon.ts"));
 		const calls: string[][] = [];
@@ -463,7 +610,201 @@ describe("functions new", () => {
 			run({ template: "mailer", operations: ["nope"] }),
 		).rejects.toThrow(/Unknown operation <redacted invalid value>/);
 		await expect(run({ template: "nope" })).rejects.toThrow(
-			/^Unknown function template <redacted invalid value> in .*\. Did you mean notes\? Available templates: hello, notes, mailer, uploads, digest, ticker, pinger\.$/,
+			/^Unknown function template <redacted invalid value> in .*\. Did you mean notes\? Available templates: hello, notes, mailer, uploads, digest, ticker, pinger, pyhello\.$/,
 		);
+	});
+
+	describe("a Python template", () => {
+		/** A stand-in for the CLI's pinned uv: it only has to report the pinned version. */
+		const fakeUv = () => {
+			const bin = join(workspace, "fake-uv");
+			writeFileSync(
+				bin,
+				`#!/bin/sh\necho "uv ${PINNED_UV_VERSION} (test)"\n`,
+			);
+			chmodSync(bin, 0o755);
+			vi.stubEnv("NEON_UV", bin);
+			return bin;
+		};
+
+		it("copies the project and declares it with its runtime and entrypoint", async () => {
+			rmSync(join(workspace, "neon.ts"));
+			const calls: string[][] = [];
+			const result = await run({
+				template: "pyhello",
+				run: async (_command, args) => {
+					calls.push(args);
+					return { ok: true };
+				},
+			});
+			if (result.cancelled) throw new Error("unexpected cancel");
+
+			expect(read("functions/pyhello/pyproject.toml")).toContain(
+				'name = "pyhello"',
+			);
+			expect(read("functions/pyhello/main.py")).toBe(
+				"from app import app\n",
+			);
+			expect(read("functions/pyhello/app/__init__.py")).toContain(
+				"async def app",
+			);
+			expect(
+				existsSync(join(workspace, "functions/pyhello/index.ts")),
+			).toBe(false);
+			expect(read("neon.ts")).toContain(
+				[
+					"    pyhello: {",
+					'      name: "Python hello",',
+					'      source: "./functions/pyhello",',
+					'      runtime: "python314",',
+					"    },",
+				].join("\n"),
+			);
+			// main:app is what neon.ts defaults to, so it isn't written.
+			expect(read("neon.ts")).not.toContain("entrypoint");
+			// Creating neon.ts for a Python function installs no npm packages.
+			expect(calls).toEqual([]);
+			expect(result).toMatchObject({
+				functions: [{ slug: "pyhello", source: "functions/pyhello" }],
+				packages: [],
+				install: "skipped",
+			});
+			// `neon dev` can't run a Python function yet, so only the deploy is suggested.
+			expect(result.next).toEqual([
+				"uv lock --directory functions/pyhello",
+				"neon config apply",
+			]);
+		});
+
+		it("locks the project with the CLI's uv as its install step", async () => {
+			const uv = fakeUv();
+			const calls: { command: string; args: string[]; cwd: string }[] =
+				[];
+			const result = await run({
+				template: "pyhello",
+				install: true,
+				run: async (command, args, cwd) => {
+					calls.push({ command, args, cwd });
+					return { ok: true };
+				},
+			});
+			if (result.cancelled) throw new Error("unexpected cancel");
+
+			expect(calls).toEqual([
+				{
+					command: uv,
+					args: ["lock"],
+					cwd: join(workspace, "functions/pyhello"),
+				},
+			]);
+			expect(result.install).toBe("installed");
+			expect(result.next.join("\n")).not.toContain("uv lock");
+			expect(formatNewFunctionDone(result)).toContain(
+				"  Dependencies  locked with uv\n",
+			);
+		});
+
+		it("says to lock by hand when uv lock fails", async () => {
+			fakeUv();
+			const result = await run({
+				template: "pyhello",
+				install: true,
+				run: async () => ({ ok: false, detail: "no network" }),
+			});
+			if (result.cancelled) throw new Error("unexpected cancel");
+
+			expect(result.install).toBe("failed");
+			expect(result.nextSteps[0]).toBe(
+				"Lock its dependencies: `uv lock --directory functions/pyhello` (a deploy needs uv.lock).",
+			);
+		});
+
+		it("without neon.ts, says how to declare it", async () => {
+			const result = await run({
+				template: "pyhello",
+				addToConfig: false,
+			});
+			if (result.cancelled) throw new Error("unexpected cancel");
+
+			expect(result.next).toContain(
+				"neon functions add pyhello --source functions/pyhello --entrypoint main:app -y",
+			);
+			expect(result.next.join("\n")).not.toContain("functions deploy");
+		});
+
+		it("without neon.ts, says to declare the template's env there", async () => {
+			const dir = join(workspace, ".registry");
+			cpSync(FIXTURE_REGISTRY_DIR, dir, { recursive: true });
+			const manifest = join(dir, "pyhello/template.json");
+			writeFileSync(
+				manifest,
+				JSON.stringify({
+					...JSON.parse(readFileSync(manifest, "utf8")),
+					environment: [
+						{ name: "API_KEY", description: "The API key." },
+					],
+				}),
+			);
+			const result = await scaffoldFromTemplate({
+				cwd: workspace,
+				registry: await openRegistry({ kind: "dir", dir }),
+				interactive: false,
+				install: false,
+				template: "pyhello",
+				addToConfig: false,
+			});
+			if (result.cancelled) throw new Error("unexpected cancel");
+
+			expect(result.nextSteps).toContain(
+				"After adding it, declare API_KEY (The API key.) in its env in neon.ts, and set them in .env.local.",
+			);
+			expect(result.next.join("\n")).not.toContain("in your shell");
+		});
+
+		it("writes a neon.ts that loads and resolves", async () => {
+			const packageRoot = fileURLToPath(
+				new URL("../../", import.meta.url),
+			);
+			const project = mkdtempSync(
+				join(
+					packageRoot,
+					"node_modules",
+					".neon-functions-new-python-",
+				),
+			);
+			try {
+				writeFileSync(join(project, "neon.ts"), renderNeonConfig([]));
+				await scaffoldFromTemplate({
+					cwd: project,
+					registry,
+					interactive: false,
+					install: false,
+					template: "pyhello",
+				});
+				const { config } = await loadConfigFromFile({
+					path: join(project, "neon.ts"),
+				});
+				// main:app is what neon.ts defaults to, so it isn't written, and the
+				// function still resolves to it.
+				expect(config.functions?.pyhello).toMatchObject({
+					runtime: "python314",
+					source: "./functions/pyhello",
+				});
+				expect(config.functions?.pyhello).not.toHaveProperty(
+					"entrypoint",
+				);
+				expect(
+					resolveConfig(config, {
+						name: "main",
+						exists: true,
+					}).preview?.functions?.find((fn) => fn.slug === "pyhello"),
+				).toMatchObject({
+					runtime: "python314",
+					entrypoint: "main:app",
+				});
+			} finally {
+				rmSync(project, { recursive: true, force: true });
+			}
+		});
 	});
 });

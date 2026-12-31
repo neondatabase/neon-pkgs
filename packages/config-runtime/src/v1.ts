@@ -123,6 +123,32 @@ export type {
 	PushConfirmContext,
 } from "./lib/push-config.js";
 export { pushConfig } from "./lib/push-config.js";
+// ─── Python functions: inspecting a project when it is added (consumed by the CLI) ─
+export type { AppFramework, AppSource, FoundApp } from "./lib/python/app.js";
+// ─── Python functions: packaging one for deploy (consumed by the CLI) ─────────
+export type {
+	PythonBundle,
+	PythonBundleLimits,
+	PythonBundleOptions,
+} from "./lib/python/bundle.js";
+export {
+	buildPythonFunctionBundle,
+	PYTHON_BUNDLE_LIMITS,
+	pythonBundleOptionsFor,
+} from "./lib/python/bundle.js";
+export type { SourceRuntime } from "./lib/python/detect.js";
+export { detectSourceRuntime } from "./lib/python/detect.js";
+export type {
+	CliUvOptions,
+	PythonProjectInspection,
+} from "./lib/python/inspect.js";
+export {
+	ensureCliPython,
+	ensureCliUv,
+	inspectPythonProject,
+} from "./lib/python/inspect.js";
+/** The uv release the CLI pins; a `NEON_UV` binary must be exactly this version. */
+export { PINNED_UV_VERSION } from "./lib/python/uv.js";
 // ─── Lifecycle hook runner (function | shell; consumed by the CLI) ────────────
 export type { RunHookOptions } from "./lib/run-hook.js";
 export { HookExecutionError, runHook, runShellHook } from "./lib/run-hook.js";
