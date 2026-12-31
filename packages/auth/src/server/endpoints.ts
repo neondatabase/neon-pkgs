@@ -201,6 +201,24 @@ export const API_ENDPOINTS = {
 		resetPassword: { path: "phone-number/reset-password", method: "POST" },
 	},
 
+	// Two-factor authentication
+	twoFactor: {
+		enable: { path: "two-factor/enable", method: "POST" },
+		getTotpUri: { path: "two-factor/get-totp-uri", method: "POST" },
+		verifyTotp: { path: "two-factor/verify-totp", method: "POST" },
+		sendOtp: { path: "two-factor/send-otp", method: "POST" },
+		verifyOtp: { path: "two-factor/verify-otp", method: "POST" },
+		verifyBackupCode: {
+			path: "two-factor/verify-backup-code",
+			method: "POST",
+		},
+		generateBackupCodes: {
+			path: "two-factor/generate-backup-codes",
+			method: "POST",
+		},
+		disable: { path: "two-factor/disable", method: "POST" },
+	},
+
 	// Magic Link
 	magicLink: {
 		verify: { path: "magic-link/verify", method: "GET" },

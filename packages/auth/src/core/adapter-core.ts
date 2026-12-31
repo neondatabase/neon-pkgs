@@ -7,6 +7,7 @@ import {
 	magicLinkClient,
 	organizationClient,
 	phoneNumberClient,
+	twoFactorClient,
 } from "better-auth/client/plugins";
 import { anonymousTokenClient } from "../plugins/anonymous-token";
 import type { BetterAuthInstance } from "../types";
@@ -15,15 +16,20 @@ import { createAdapterClientInfoInjector } from "../utils/client-info";
 import type { NeonAuthAdapterName } from "./adapter-name";
 import { createHttpResponseError } from "./better-auth-helpers";
 import {
+	BETTER_AUTH_METHODS_CACHE,
 	BETTER_AUTH_METHODS_HOOKS,
 	BETTER_AUTH_METHODS_IN_FLIGHT_REQUESTS,
 	deriveBetterAuthMethodFromUrl,
 	initBroadcastChannel,
+	SESSION_FETCH_GENERATIONS,
 } from "./better-auth-methods";
 import { fetchLinkResult } from "./link-result";
 
 export interface NeonAuthAdapterCoreAuthOptions
-	extends Omit<BetterAuthClientOptions, "plugins"> {}
+	extends Omit<BetterAuthClientOptions, "plugins"> {
+	/** Configure the two-factor challenge redirect used after password sign-in. */
+	twoFactor?: Parameters<typeof twoFactorClient>[0];
+}
 
 export const FORCE_FETCH_HEADER = "X-Force-Fetch";
 
@@ -45,8 +51,10 @@ const supportedBetterAuthClientPlugins: (
 	| ReturnType<typeof oauthProviderClient>
 )[] = [...coreBetterAuthClientPlugins, oauthProviderClient()];
 
-export type SupportedBetterAuthClientPlugins =
-	typeof supportedBetterAuthClientPlugins;
+export type SupportedBetterAuthClientPlugins = Array<
+	| (typeof supportedBetterAuthClientPlugins)[number]
+	| ReturnType<typeof twoFactorClient>
+>;
 
 export abstract class NeonAuthAdapterCore {
 	protected betterAuthOptions: BetterAuthClientOptions & {
@@ -63,6 +71,7 @@ export abstract class NeonAuthAdapterCore {
 
 	//#region Constructor
 	constructor(betterAuthClientOptions: NeonAuthAdapterCoreAuthOptions) {
+		const { twoFactor, ...clientOptions } = betterAuthClientOptions;
 		const Adapter = new.target as {
 			readonly adapterName?: NeonAuthAdapterName;
 		};
@@ -74,10 +83,13 @@ export abstract class NeonAuthAdapterCore {
 		const userOnRequest = betterAuthClientOptions.fetchOptions?.onRequest;
 
 		this.betterAuthOptions = {
-			...betterAuthClientOptions,
-			plugins: supportedBetterAuthClientPlugins,
+			...clientOptions,
+			plugins: [
+				...supportedBetterAuthClientPlugins,
+				twoFactorClient(twoFactor),
+			],
 			fetchOptions: {
-				...betterAuthClientOptions.fetchOptions,
+				...clientOptions.fetchOptions,
 				throw: false,
 				onRequest: (request) => {
 					const url = request.url;
@@ -95,9 +107,17 @@ export abstract class NeonAuthAdapterCore {
 					const betterAuthMethod = deriveBetterAuthMethodFromUrl(
 						url.toString(),
 					);
+					const recordFetchGeneration = (generation: number) => {
+						if (betterAuthMethod === "getSession" && init) {
+							SESSION_FETCH_GENERATIONS.set(init, generation);
+						}
+					};
 					// Skip deduplication if X-Force-Fetch header is present
 					if (headers.has(FORCE_FETCH_HEADER)) {
 						headers.delete(FORCE_FETCH_HEADER);
+						recordFetchGeneration(
+							BETTER_AUTH_METHODS_CACHE.currentGeneration(),
+						);
 						const response = await send(url, { ...init, headers });
 						if (betterAuthMethod) {
 							await BETTER_AUTH_METHODS_HOOKS[
@@ -120,6 +140,9 @@ export abstract class NeonAuthAdapterCore {
 							betterAuthMethod
 						].beforeFetch?.(url, init);
 						if (response) {
+							recordFetchGeneration(
+								BETTER_AUTH_METHODS_CACHE.currentGeneration(),
+							);
 							return response;
 						}
 					}
@@ -127,13 +150,31 @@ export abstract class NeonAuthAdapterCore {
 					// Create body-aware deduplication key
 					const method = init?.method || "GET";
 					const body = init?.body || "";
-					const key = `${method}:${url}:${body}`;
+					// A get-session started after an identity change must not join
+					// one started before it, so its key carries the generation.
+					const key =
+						betterAuthMethod === "getSession"
+							? `${method}:${url}:${body}:${BETTER_AUTH_METHODS_CACHE.currentGeneration()}`
+							: `${method}:${url}:${body}`;
 
-					const response =
+					// A caller that joins an in-flight request inherits the
+					// generation that request started at, not its own.
+					const { response, generation } =
 						await BETTER_AUTH_METHODS_IN_FLIGHT_REQUESTS.deduplicate(
 							key,
-							() => send(url, { ...init, headers }),
+							async () => {
+								const startedAt =
+									BETTER_AUTH_METHODS_CACHE.currentGeneration();
+								return {
+									response: await send(url, {
+										...init,
+										headers,
+									}),
+									generation: startedAt,
+								};
+							},
 						);
+					recordFetchGeneration(generation);
 					if (betterAuthMethod) {
 						await BETTER_AUTH_METHODS_HOOKS[
 							betterAuthMethod
@@ -175,6 +216,8 @@ export abstract class NeonAuthAdapterCore {
 					if (method) {
 						BETTER_AUTH_METHODS_HOOKS[method].onSuccess(
 							responseData,
+							url,
+							SESSION_FETCH_GENERATIONS.get(ctx.request),
 						);
 					}
 

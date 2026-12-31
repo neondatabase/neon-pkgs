@@ -9,6 +9,7 @@ import { jwt } from "better-auth/plugins/jwt";
 import { magicLink } from "better-auth/plugins/magic-link";
 import { organization } from "better-auth/plugins/organization";
 import { phoneNumber } from "better-auth/plugins/phone-number";
+import { twoFactor } from "better-auth/plugins/two-factor";
 import { NEON_AUTH_JWKS_PATH } from "../server/endpoints";
 
 export interface ReceivedRequest {
@@ -108,6 +109,7 @@ export async function startLocalBetterAuth(): Promise<LocalBetterAuth> {
 					"oauthAccessToken",
 					"oauthRefreshToken",
 					"oauthConsent",
+					"twoFactor",
 				].map((model) => [model, []]),
 			),
 		),
@@ -136,6 +138,7 @@ export async function startLocalBetterAuth(): Promise<LocalBetterAuth> {
 			}),
 			emailOTP({ sendVerificationOTP: async () => {} }),
 			phoneNumber({ sendOTP: async () => {} }),
+			twoFactor({ otpOptions: { sendOTP: async () => {} } }),
 			jwt({ jwks: { jwksPath: NEON_AUTH_JWKS_PATH } }),
 			oauthProvider({ loginPage: "/login", consentPage: "/consent" }),
 		],

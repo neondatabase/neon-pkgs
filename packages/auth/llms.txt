@@ -192,7 +192,24 @@ No configuration needed - works automatically.
 ## Error Handling
 
 ```typescript
-import { AuthError, AuthApiError } from '@neon/auth';
+import {
+  AuthError,
+  AuthApiError,
+  isTwoFactorChallengeError,
+} from '@neon/auth';
+
+// A 2FA challenge is returned, not thrown
+const { error: signInError } = await auth.signInWithPassword({ email, password });
+if (isTwoFactorChallengeError(signInError)) {
+  console.log(signInError.twoFactorMethods); // Available methods, such as totp or otp
+
+  // Complete the challenge through the underlying Better Auth client
+  const twoFactor = auth.getBetterAuthInstance().twoFactor;
+  await twoFactor.verifyTotp({ code });         // authenticator app code
+  // await twoFactor.sendOtp(); await twoFactor.verifyOtp({ code }); // email OTP
+  // await twoFactor.verifyBackupCode({ code }); // backup code
+  const { data } = await auth.getSession();     // signed in; other tabs get SIGNED_IN
+}
 
 try {
   await auth.signInWithPassword({ email, password });

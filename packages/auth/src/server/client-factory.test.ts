@@ -455,6 +455,37 @@ describe("createAuthServer cookie forwarding (Secure forcing)", () => {
 		const options = setCookieSpy.mock.calls[0][2];
 		expect(options).toMatchObject({ secure: true, sameSite: "none" });
 	});
+
+	test("forwards two-factor challenge cookies in both directions", async () => {
+		const twoFactorCookie = "__Secure-neon-auth.two_factor=challenge";
+		const trustDeviceCookie = "__Secure-neon-auth.trust_device=trusted";
+		const setCookieSpy = vi.fn();
+		const headers = new Headers({ "Content-Type": "application/json" });
+		headers.append("Set-Cookie", `${twoFactorCookie}; Path=/; HttpOnly`);
+		headers.append("Set-Cookie", `${trustDeviceCookie}; Path=/; HttpOnly`);
+		fetchMock.mockResolvedValueOnce(
+			Response.json({ status: true }, { headers }),
+		);
+		const server = createAuthServer({
+			baseUrl: TEST_BASE_URL,
+			context: () => ({
+				...makeContext(),
+				getCookies: () => `${twoFactorCookie}; ${trustDeviceCookie}`,
+				setCookie: setCookieSpy,
+			}),
+			cookieSecret: TEST_SECRET,
+		});
+
+		await server.twoFactor.verifyTotp({ code: "123456" });
+
+		expect(
+			new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("cookie"),
+		).toBe(`${twoFactorCookie}; ${trustDeviceCookie}`);
+		expect(setCookieSpy.mock.calls.map(([name]) => name)).toEqual([
+			"__Secure-neon-auth.two_factor",
+			"__Secure-neon-auth.trust_device",
+		]);
+	});
 });
 
 describe("createAuthServer getAccessToken", () => {
@@ -701,6 +732,61 @@ describe("createAuthServer against Better Auth with the OAuth provider", () => {
 	});
 
 	const phone = "+15555550100";
+	const twoFactorCases = [
+		postCase("two-factor/enable", { password: "pw-12345678" }, (b) =>
+			make().twoFactor.enable(b),
+		),
+		postCase("two-factor/get-totp-uri", { password: "pw-12345678" }, (b) =>
+			make().twoFactor.getTotpUri(b),
+		),
+		postCase(
+			"two-factor/verify-totp",
+			{ code: "123456", trustDevice: true },
+			(b) => make().twoFactor.verifyTotp(b),
+		),
+		postCase("two-factor/send-otp", {}, () => make().twoFactor.sendOtp()),
+		postCase(
+			"two-factor/verify-otp",
+			{ code: "123456", trustDevice: true },
+			(b) => make().twoFactor.verifyOtp(b),
+		),
+		postCase(
+			"two-factor/verify-backup-code",
+			{ code: "backup-code", trustDevice: true },
+			(b) => make().twoFactor.verifyBackupCode(b),
+		),
+		postCase(
+			"two-factor/generate-backup-codes",
+			{ password: "pw-12345678" },
+			(b) => make().twoFactor.generateBackupCodes(b),
+		),
+		postCase("two-factor/disable", { password: "pw-12345678" }, (b) =>
+			make().twoFactor.disable(b),
+		),
+	];
+
+	test.each(twoFactorCases)("POSTs JSON to /$path", async ({
+		path,
+		body,
+		run,
+	}) => {
+		await run();
+		expect(expectRouted("POST", path).body).toEqual(body);
+	});
+
+	test("the server type has every two-factor method", () => {
+		expectTypeOf<keyof NeonAuthServer["twoFactor"]>().toEqualTypeOf<
+			| "enable"
+			| "getTotpUri"
+			| "verifyTotp"
+			| "sendOtp"
+			| "verifyOtp"
+			| "verifyBackupCode"
+			| "generateBackupCodes"
+			| "disable"
+		>();
+	});
+
 	const phoneCases = [
 		postCase(
 			"sign-in/phone-number",

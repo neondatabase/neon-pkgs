@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { AuthApiError, AuthError, isAuthApiError, isAuthError } from "./index";
+import {
+	AuthApiError,
+	AuthError,
+	isAuthApiError,
+	isAuthError,
+	isTwoFactorChallengeError,
+} from "./index";
 
 // `llms.txt` documents `import { AuthError, AuthApiError } from
 // '@neon/auth'` and `instanceof AuthApiError` as the supported
@@ -45,5 +51,26 @@ describe("@neon/auth root exports (error surface)", () => {
 		).toBe(false);
 		expect(isAuthApiError(new Error("x"))).toBe(false);
 		expect(isAuthApiError(null)).toBe(false);
+	});
+
+	test("isTwoFactorChallengeError exposes challenge methods", () => {
+		const error = Object.assign(
+			new AuthApiError(
+				"Two-factor authentication required",
+				400,
+				"two_factor_challenge",
+			),
+			{ twoFactorMethods: ["totp", "otp"] },
+		);
+
+		expect(isTwoFactorChallengeError(error)).toBe(true);
+		if (isTwoFactorChallengeError(error)) {
+			expect(error.twoFactorMethods).toEqual(["totp", "otp"]);
+		}
+		expect(
+			isTwoFactorChallengeError(
+				new AuthApiError("No session", 401, "session_not_found"),
+			),
+		).toBe(false);
 	});
 });

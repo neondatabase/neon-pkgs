@@ -76,6 +76,13 @@ export type {
 // Phone Number plugin
 export type { PhoneNumberOptions } from "better-auth/plugins/phone-number";
 
+// Two-factor plugin
+export type {
+	TwoFactorOptions,
+	TwoFactorProvider,
+	UserWithTwoFactor,
+} from "better-auth/plugins/two-factor";
+
 // Anonymous plugin - no additional types to export
 
 // ============================================

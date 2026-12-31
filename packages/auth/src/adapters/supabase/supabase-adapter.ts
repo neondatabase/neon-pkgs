@@ -37,6 +37,7 @@ import type { CachedSessionData } from "../../core/session-cache-manager";
 import {
 	isAuthError,
 	type SupabaseAuthClientInterface,
+	type TwoFactorChallengeError,
 } from "./auth-interface";
 import { AuthErrorCode, createAuthError } from "./errors/definitions";
 
@@ -130,11 +131,22 @@ class SupabaseAuthAdapterImpl
 					.sessionData as CachedSessionData | null;
 				const trigger = message.data.trigger as NeonAuthChangeEvent;
 
-				// Update cache with session data (already in Better Auth format)
+				// Update cache with session data (already in Better Auth format).
+				// A dropped session is stale for a pending sign-in, so this tab's
+				// subscribers are not told about it either.
 				if (sessionData) {
-					BETTER_AUTH_METHODS_CACHE.setCachedSession(sessionData);
+					if (
+						!BETTER_AUTH_METHODS_CACHE.adoptBroadcastSession(
+							sessionData,
+						)
+					) {
+						return;
+					}
 				} else {
 					BETTER_AUTH_METHODS_CACHE.clearSessionCache();
+				}
+				if (trigger === "SIGNED_OUT") {
+					BETTER_AUTH_METHODS_CACHE.recordIdentityChange();
 				}
 
 				// Map to Supabase format for onAuthStateChange callbacks
@@ -375,6 +387,16 @@ class SupabaseAuthAdapterImpl
 
 					if (result.error) {
 						throw normalizeBetterAuthError(result.error);
+					}
+					const challenge = result.data as {
+						twoFactorRedirect?: boolean;
+						twoFactorMethods?: string[];
+					} | null;
+					if (challenge?.twoFactorRedirect) {
+						throw Object.assign(
+							createAuthError(AuthErrorCode.TwoFactorChallenge),
+							{ twoFactorMethods: challenge.twoFactorMethods },
+						) as TwoFactorChallengeError;
 					}
 
 					const sessionResult = await this.getSession();

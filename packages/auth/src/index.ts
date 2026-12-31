@@ -2,11 +2,13 @@
 
 // Auth error classes + type guards. Documented in llms.txt as the public
 // surface for `instanceof AuthApiError` / `instanceof AuthError` narrowing.
+export type { TwoFactorChallengeError } from "./adapters/supabase/auth-interface";
 export {
 	AuthApiError,
 	AuthError,
 	isAuthApiError,
 	isAuthError,
+	isTwoFactorChallengeError,
 } from "./adapters/supabase/auth-interface";
 /**
  * @internal Used by @neon/neon-js to label X-Neon-Client-Info; not a supported API.

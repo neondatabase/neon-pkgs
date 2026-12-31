@@ -100,6 +100,49 @@ await auth.signIn.social({
 });
 ```
 
+### Two-factor authentication
+
+Configure where challenged sign-ins should go, then use the typed `twoFactor`
+methods to enroll and verify users:
+
+```typescript
+import { createAuthClient } from '@neon/auth';
+import { BetterAuthVanillaAdapter } from '@neon/auth/vanilla/adapters';
+
+const auth = createAuthClient('https://your-auth-server.com', {
+  adapter: BetterAuthVanillaAdapter({
+    twoFactor: {
+      onTwoFactorRedirect: ({ twoFactorMethods }) => {
+        window.location.assign(`/two-factor?methods=${twoFactorMethods?.join(',') ?? ''}`);
+      },
+    },
+  }),
+});
+
+const signIn = await auth.signIn.email({
+  email: 'user@example.com',
+  password: 'secure-password',
+});
+if (signIn.data?.twoFactorRedirect) {
+  // Show the challenge UI for one of signIn.data.twoFactorMethods.
+}
+
+// Enroll TOTP while signed in.
+const { data } = await auth.twoFactor.enable({ password: 'secure-password' });
+await auth.twoFactor.verifyTotp({ code: '123456' });
+
+// Or enable email OTP without TOTP enrollment.
+await auth.twoFactor.enable({ password: 'secure-password', method: 'otp' });
+
+// Complete a challenged sign-in with TOTP, email OTP, or a backup code.
+await auth.twoFactor.verifyTotp({ code: '123456', trustDevice: true });
+```
+
+The namespace also exposes `getTotpUri`, `sendOtp`, `verifyOtp`,
+`verifyBackupCode`, `generateBackupCodes`, and `disable`. The server helpers
+returned by `createNeonAuth()` and `createAuthServer()` expose the same methods
+for server actions.
+
 ## Using Adapters
 
 You can optionally specify an adapter to change the API style. This is useful for migrations or if you prefer a different API.
@@ -109,7 +152,7 @@ You can optionally specify an adapter to change the API style. This is useful fo
 Use this adapter if you're migrating from Supabase or prefer the Supabase API style:
 
 ```typescript
-import { createAuthClient } from '@neon/auth';
+import { createAuthClient, isTwoFactorChallengeError } from '@neon/auth';
 import { SupabaseAuthAdapter } from '@neon/auth/vanilla/adapters';
 
 const auth = createAuthClient('https://your-auth-server.com', {
@@ -125,10 +168,17 @@ await auth.signUp({
   },
 });
 
-await auth.signInWithPassword({
+const { error } = await auth.signInWithPassword({
   email: 'user@example.com',
   password: 'secure-password',
 });
+
+// With two-factor authentication enabled, sign-in returns a challenge error.
+// Complete it with the underlying Better Auth client.
+if (isTwoFactorChallengeError(error)) {
+  const twoFactor = auth.getBetterAuthInstance().twoFactor;
+  await twoFactor.verifyTotp({ code: '123456' }); // or sendOtp() + verifyOtp(), or verifyBackupCode()
+}
 
 const { data: session } = await auth.getSession();
 await auth.signOut();
