@@ -327,7 +327,7 @@ export type EnvFileWrite = {
 export type PullOutcome =
 	| {
 			status: "written";
-			/** Keys written to every file in {@link files}. */
+			/** Keys written to at least one of {@link files}. */
 			written: string[];
 			files: EnvFileWrite[];
 			/**
@@ -707,18 +707,19 @@ const authUrlsFor = (
 
 /**
  * The Data API of the database that the saved URL names in its path, since another database's
- * would send the app's writes there. An empty value gets that of the default database, and a
- * file without the variable stays without it.
+ * would send the app's writes there. An empty value gets that of the default database. A file
+ * without the variable stays without it, and a value that is no URL (`${OTHER_VAR}`) stays.
  */
 const dataApiUrlFor = (
 	saved: string | undefined,
 	dataApis: readonly BranchDataApi[],
 ): string | undefined => {
 	if (saved === undefined) return undefined;
-	const pathOf = (url: string): string => new URL(url).pathname;
-	return dataApis.find(({ url, isDefault }) =>
-		URL.canParse(saved) ? pathOf(url) === pathOf(saved) : isDefault,
-	)?.url;
+	if (saved === "") return dataApis.find(({ isDefault }) => isDefault)?.url;
+	if (!URL.canParse(saved)) return saved;
+	const databaseOf = (url: string) => new URL(url).pathname.split("/")[1];
+	return dataApis.find(({ url }) => databaseOf(url) === databaseOf(saved))
+		?.url;
 };
 
 /**
