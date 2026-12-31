@@ -815,7 +815,7 @@ async function resolveRealtimeEnv(args: {
 			if (remainingMs <= 0) {
 				throw new PlatformError(
 					ErrorCode.ServerError,
-					`Timed out waiting for a Realtime change on branch ${args.branch.name} (${args.branch.id}). It may still be in progress.`,
+					`Timed out waiting for a Realtime change on branch ${args.branch.id}. It may still be in progress.`,
 					{ details: { branchId: args.branch.id } },
 				);
 			}
