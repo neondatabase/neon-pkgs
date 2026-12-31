@@ -1362,6 +1362,15 @@ function gatewayTokenIdShort(apiToken: string): string | null {
 	return /^nt_live_([^_]+)_.+$/.exec(apiToken)?.[1] ?? null;
 }
 
+/**
+ * Neon answers a reveal with 409 for a credential from before it could show secrets, and with
+ * this 403 for one whose AI Gateway policy it manages.
+ */
+const isSecretWithheld = (error: unknown): boolean =>
+	isPlatformError(error) &&
+	(error.code === ErrorCode.Conflict ||
+		error.details.neonCode === "AIGW_CREDENTIAL_NEON_MANAGED");
+
 const newest = (
 	listed: readonly NeonCredentialMeta[],
 ): NeonCredentialMeta | undefined =>
@@ -1390,6 +1399,20 @@ async function resolveBranchCredentialSecrets(args: {
 	const live = (await api.listCredentials(projectId, branchId)).filter(
 		(meta) => isLiveCredential(meta, now),
 	);
+	const reveals = new Map<string, Promise<NeonCredentialReveal | null>>();
+	/** `null` when Neon can't show the secret, although the credential works. */
+	const reveal = (tokenId: string): Promise<NeonCredentialReveal | null> => {
+		const known = reveals.get(tokenId);
+		if (known) return known;
+		const read = api
+			.revealCredential(projectId, branchId, tokenId)
+			.catch((error: unknown) => {
+				if (isSecretWithheld(error)) return null;
+				throw error;
+			});
+		reveals.set(tokenId, read);
+		return read;
+	};
 	const find = async (
 		scopes: readonly CredentialScope[],
 		defaultName: string,
@@ -1416,27 +1439,12 @@ async function resolveBranchCredentialSecrets(args: {
 		]) {
 			if (meta === undefined) continue;
 			const { tokenId } = meta;
-			try {
-				// Also for the credential the caller holds: rotating one changes its secret and
-				// keeps its id.
-				const revealed = await api.revealCredential(
-					projectId,
-					branchId,
-					tokenId,
-				);
-				return { tokenId, secret: secretOf(revealed) };
-			} catch (error) {
-				// Neon answers 409 for credentials older than the reveal endpoint: they work,
-				// but only for whoever saved the secret when it was created.
-				if (
-					!isPlatformError(error) ||
-					error.code !== ErrorCode.Conflict
-				) {
-					throw error;
-				}
-				if (meta === own && held.secret !== "") {
-					return { tokenId, secret: held.secret };
-				}
+			// Also for the credential the caller holds: rotating one changes its secret and
+			// keeps its id.
+			const revealed = await reveal(tokenId);
+			if (revealed) return { tokenId, secret: secretOf(revealed) };
+			if (meta === own && held.secret !== "") {
+				return { tokenId, secret: held.secret };
 			}
 		}
 		return null;

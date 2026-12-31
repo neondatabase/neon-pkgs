@@ -6,7 +6,10 @@ import {
 	resolveEnvFiles,
 } from "@neon/config";
 import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
-import type { CredentialOutcome } from "@neon-internals/env-core/reuse-secrets";
+import {
+	type CredentialOutcome,
+	withEnvFile,
+} from "@neon-internals/env-core/reuse-secrets";
 import chalk from "chalk";
 import type yargs from "yargs";
 import { isClaimableEnvTarget } from "../claimable/state.js";
@@ -442,7 +445,7 @@ export const pull = async (
 		...location,
 		projectId: props.projectId,
 		branchId,
-		env: { ...process.env, ...existingEnv },
+		env: withEnvFile(process.env, existingEnv),
 		...(policy !== undefined ? { policy: policy?.config ?? null } : {}),
 		...(props.services !== undefined ? { services: props.services } : {}),
 		...(props.optionalServices !== undefined

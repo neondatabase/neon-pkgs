@@ -1,5 +1,8 @@
 import { defineConfig, ErrorCode, PlatformError } from "@neon/config/v1";
-import { fetchEnvReusingSecrets } from "@neon-internals/env-core/reuse-secrets";
+import {
+	fetchEnvReusingSecrets,
+	withEnvFile,
+} from "@neon-internals/env-core/reuse-secrets";
 import { beforeEach, describe, expect, test } from "vitest";
 import { FakeNeonApi } from "./fake-neon-api.js";
 import { stubCleanNeonEnv } from "./test-utils.js";
@@ -565,6 +568,74 @@ describe("fetchEnvReusingSecrets", () => {
 			first.vars.AWS_ACCESS_KEY_ID,
 		);
 		expect(callsTo(api, "createCredential")).toBe(1);
+	});
+
+	test("moves on from a credential that Neon manages and won't show", async () => {
+		const { api, projectId } = seededFake();
+		const managed = await api.createCredential(projectId, "br-main", {
+			name: "managed",
+			scopes: ["storage:read", "storage:write"],
+			principalType: "user",
+		});
+		const reveal = api.revealCredential.bind(api);
+		api.revealCredential = async (project, branch, tokenId) => {
+			if (tokenId === managed.tokenId) {
+				throw new PlatformError(ErrorCode.Forbidden, "HTTP 403", {
+					details: {
+						status: 403,
+						neonCode: "AIGW_CREDENTIAL_NEON_MANAGED",
+					},
+				});
+			}
+			return await reveal(project, branch, tokenId);
+		};
+
+		const { vars, credential } = await fetchEnvReusingSecrets(
+			storagePolicy,
+			{
+				api,
+				projectId,
+				branch: "main",
+				env: { AWS_ACCESS_KEY_ID: managed.tokenId },
+			},
+		);
+
+		expect(vars.AWS_ACCESS_KEY_ID).not.toBe(managed.tokenId);
+		expect(vars.AWS_SECRET_ACCESS_KEY).toBeTruthy();
+		expect(credential.created).toEqual([]);
+	});
+
+	test("reads a credential that both services share once", async () => {
+		const { api, projectId } = mintFallbackFake();
+		const call = () =>
+			fetchEnvReusingSecrets(bothPolicy, {
+				api,
+				projectId,
+				branch: "main",
+				env: {},
+			});
+		await call();
+		await call();
+
+		expect(callsTo(api, "revealCredential")).toBe(1);
+	});
+
+	test.each([
+		["key id", { AWS_ACCESS_KEY_ID: "file-id" }],
+		["secret", { AWS_SECRET_ACCESS_KEY: "file-secret" }],
+	])("withEnvFile adds nothing from the shell to a file with only a %s", (_, file) => {
+		const shell = {
+			AWS_ACCESS_KEY_ID: "shell-id",
+			AWS_SECRET_ACCESS_KEY: "shell-secret",
+			NEON_AI_GATEWAY_TOKEN: "shell-token",
+		};
+		expect(withEnvFile(shell, file)).toEqual({
+			AWS_ACCESS_KEY_ID: "",
+			AWS_SECRET_ACCESS_KEY: "",
+			NEON_AI_GATEWAY_TOKEN: "shell-token",
+			...file,
+		});
+		expect(withEnvFile(shell, {})).toEqual(shell);
 	});
 
 	test("surfaces any other failure to read a credential instead of creating one", async () => {

@@ -144,6 +144,26 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	};
 }
 
+/**
+ * `base` with an env file's variables on top, as {@link fetchEnvReusingSecrets} wants them.
+ * Both halves of the Object Storage key come from the file when it has one, so a key id never
+ * gets the secret of another key.
+ */
+export function withEnvFile(
+	base: NodeJS.ProcessEnv,
+	file: Record<string, string>,
+): NodeJS.ProcessEnv {
+	const { accessKeyId, secretAccessKey } = NEON_ENV_VAR_KEYS.storage;
+	const pair =
+		file[accessKeyId] === undefined && file[secretAccessKey] === undefined
+			? {}
+			: {
+					[accessKeyId]: file[accessKeyId] ?? "",
+					[secretAccessKey]: file[secretAccessKey] ?? "",
+				};
+	return { ...base, ...file, ...pair };
+}
+
 /** Read the branch credential's secrets out of an env source. */
 export function savedSecrets(source: NodeJS.ProcessEnv): SavedSecrets {
 	const { storage, aiGateway } = NEON_ENV_VAR_KEYS;

@@ -248,7 +248,7 @@ describe("neon dev's resolver context", () => {
 		expect(env.NEON_AI_GATEWAY_TOKEN).toBeUndefined();
 	});
 
-	it("reports secrets it resolved, and names the one thing that stops it recurring", () => {
+	it("reports secrets it resolved, and names the command that writes them", () => {
 		const logged = captureStderr(() =>
 			reportDevCredential({
 				keys: ["NEON_AI_GATEWAY_TOKEN"],
@@ -273,5 +273,11 @@ describe("neon dev's resolver context", () => {
 			),
 		).toBe("");
 		expect(captureStderr(() => reportDevCredential(undefined))).toBe("");
+	});
+
+	it("omits the branch rather than passing undefined when none is resolved", () => {
+		expect(devEnvContext(props, undefined, cwd)).not.toHaveProperty(
+			"branchId",
+		);
 	});
 });

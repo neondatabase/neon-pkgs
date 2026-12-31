@@ -21,7 +21,10 @@ import {
 	resolveEsbuildEntry,
 } from "@neon/config-runtime";
 import { NEON_DEV_FUNCTION_PORTS } from "@neon-internals/env-core/env";
-import type { CredentialOutcome } from "@neon-internals/env-core/reuse-secrets";
+import {
+	type CredentialOutcome,
+	withEnvFile,
+} from "@neon-internals/env-core/reuse-secrets";
 import chalk from "chalk";
 import type yargs from "yargs";
 import { isClaimableEnvTarget } from "../claimable/state.js";
@@ -141,10 +144,10 @@ export const devEnvContext = (
 	return {
 		...location,
 		implyAiGateway: true,
-		env: {
-			...baseEnv,
-			...(existsSync(envFile) ? readEnvFile(envFile) : {}),
-		},
+		env: withEnvFile(
+			baseEnv,
+			existsSync(envFile) ? readEnvFile(envFile) : {},
+		),
 		...(props.projectId ? { projectId: props.projectId } : {}),
 		...(branchId ? { branchId } : {}),
 		...(props.apiKey ? { apiKey: props.apiKey } : {}),
@@ -159,21 +162,14 @@ export const devEnvContext = (
 	};
 };
 
-/**
- * Say when this run obtained credential secrets it did not already hold.
- *
- * `dev` writes no file. With platform defaults, each start re-reveals the same secrets until
- * `env pull` persists them. In a region with no defaults, each start mints another credential
- * and cannot revoke the last one. The note names the one action that stops either loop.
- */
+/** Say when this run uses secrets that differ from the ones in the env file. */
 export const reportDevCredential = (
 	credential: CredentialOutcome | undefined,
 ) => {
 	if (!credential || credential.fresh.length === 0) return;
 	log.warning(
 		"Resolved credential secrets for this run (%s) without writing them to a file. " +
-			`Run \`${getCliName()} env pull\` once so restarts reuse them instead of ` +
-			"revealing or minting again.",
+			`Run \`${getCliName()} env pull\` to write them.`,
 		credential.fresh.join(", "),
 	);
 };
