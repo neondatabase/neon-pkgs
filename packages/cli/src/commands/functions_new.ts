@@ -44,6 +44,7 @@ import { log } from "../log.js";
 import { projectConfigPath, projectDir } from "../project.js";
 import { getCliName } from "../utils/cli_name.js";
 import {
+	derivedSlugIsTruncated,
 	deriveFunctionSlug,
 	FUNCTION_SLUG_HELP,
 	FUNCTION_SLUG_PATTERN,
@@ -343,6 +344,13 @@ export const scaffoldFromTemplate = async (
 	}
 
 	const slug = options.slug ?? deriveFunctionSlug(template.id);
+	if (options.slug === undefined && derivedSlugIsTruncated(template.id)) {
+		log.warning(
+			'Function slugs are limited to 20 characters, so template "%s" is scaffolded as "%s". Pass --slug to choose another slug.',
+			template.id,
+			slug,
+		);
+	}
 	const plan = planScaffold(loaded, operations, slug);
 	if (options.name !== undefined) {
 		const [only, ...others] = plan.functions;
