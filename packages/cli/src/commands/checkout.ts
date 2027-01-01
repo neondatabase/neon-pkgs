@@ -8,7 +8,7 @@ import { isClaimableEnvTarget } from "../claimable/state.js";
 
 import { applyContext, contextBranch, readContextFile } from "../context.js";
 import { isInteractiveTerminal } from "../env.js";
-import { loadEnvFileWithSources } from "../env_file.js";
+import { loadEnvFileIntoProcess } from "../env_file.js";
 import { ProjectNotLinkedError } from "../errors.js";
 import { log } from "../log.js";
 import type { CommonProps } from "../types.js";
@@ -170,10 +170,10 @@ export const handler = async (props: CheckoutProps) => {
 	// a bogus `--env` path must stay harmless here too — same contract as before hooks
 	// existed. A genuine create with a bad `--env` still fails loudly, just later, from
 	// `createBranchFromPolicyOnCheckout`'s own (unconditional) load.
-	let envSources = [process.env];
+	const shell = { ...process.env };
 	if (props.create && props.env) {
 		try {
-			envSources = loadEnvFileWithSources(props.env).sources;
+			loadEnvFileIntoProcess(props.env);
 		} catch (err) {
 			log.debug(
 				"checkout: could not preload --env for hook discovery (continuing): %s",
@@ -216,8 +216,16 @@ export const handler = async (props: CheckoutProps) => {
 	});
 	const orgRead = claimable ? undefined : resolveOrgId(props, projectId);
 	orgRead?.catch(() => undefined);
-	const { branchId, branchName, created, policyApplied, policyFailure } =
-		await resolveBranchId(props, projectId, { hooks, git, event, cwd });
+	const {
+		branchId,
+		branchName,
+		created,
+		policyApplied,
+		policyFailure,
+		fileEnv,
+	} = await resolveBranchId(props, projectId, { hooks, git, event, cwd });
+	// Only a policy create (including a prompted one) supplies a file for credentials.
+	const envSources = fileEnv ? [fileEnv, shell] : [shell];
 
 	const orgId = await (orgRead ?? resolveOrgId(props, projectId));
 
@@ -386,6 +394,7 @@ type ResolvedBranch = {
 	 * `policyFailure`). False for an existing branch or a bare create with no policy on disk.
 	 */
 	policyApplied: boolean;
+	fileEnv?: NodeJS.ProcessEnv;
 	/**
 	 * Why the policy did not fully apply to a branch this checkout created. The branch exists
 	 * (so it still gets pinned), but its settings diverge from `neon.ts` — the handler reports
@@ -523,13 +532,10 @@ const createCheckoutBranch = async (
 	});
 	if (fromPolicy) {
 		return {
-			branchId: fromPolicy.branchId,
+			...fromPolicy,
 			branchName: name,
 			created: true,
 			policyApplied: true,
-			...(fromPolicy.policyFailure
-				? { policyFailure: fromPolicy.policyFailure }
-				: {}),
 		};
 	}
 	return {

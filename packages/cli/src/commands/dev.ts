@@ -25,6 +25,7 @@ import type { CredentialOutcome } from "@neon-internals/env-core/reuse-secrets";
 import chalk from "chalk";
 import type yargs from "yargs";
 import { isClaimableEnvTarget } from "../claimable/state.js";
+import { contextFileFlagPassed } from "../context.js";
 import { resolveDevEnv } from "../dev/env.js";
 import {
 	findConfigFunctionBySource,
@@ -39,10 +40,10 @@ import {
 } from "../env_file.js";
 import { log } from "../log.js";
 import type { CommonProps } from "../types.js";
-import { getCliName } from "../utils/cli_name.js";
+import { commandLine } from "../utils/cli_name.js";
 import { branchIdResolve } from "../utils/enrichers.js";
 import { bundleEntry } from "../utils/esbuild.js";
-import { envFlag, shellQuote } from "./config.js";
+import { envFlag } from "./config.js";
 
 type DevProps = CommonProps & {
 	source?: string;
@@ -52,6 +53,7 @@ type DevProps = CommonProps & {
 	id?: string;
 	configDir?: string;
 	env?: string;
+	profile?: string;
 };
 
 export const command = "dev";
@@ -162,14 +164,21 @@ export const devEnvContext = (
 /** Say when this run uses secrets that differ from the ones in the env file. */
 export const reportDevCredential = (
 	credential: CredentialOutcome | undefined,
-	envFile?: string,
+	props: Partial<Pick<DevProps, "env" | "contextFile" | "profile">> = {},
 ) => {
 	if (!credential || credential.fresh.length === 0) return;
 	log.warning(
 		"Resolved credential secrets for this run (%s) without writing them to a file. " +
-			`Run \`${getCliName()} env pull%s\` to write them.`,
+			"Run `%s` to write them.",
 		credential.fresh.join(", "),
-		envFile ? ` --file ${shellQuote(envFile)}` : "",
+		commandLine("env pull", [
+			["--file", props.env],
+			[
+				"--context-file",
+				contextFileFlagPassed() ? props.contextFile : undefined,
+			],
+			["--profile", props.profile],
+		]),
 	);
 };
 
@@ -282,7 +291,7 @@ const runSingleSource = async (
 	} = await resolveDevEnv(
 		devEnvContext(props, branchId, process.cwd(), shellEnv),
 	);
-	reportDevCredential(credential, props.env);
+	reportDevCredential(credential, props);
 
 	const match = await findConfigFunctionBySource(
 		process.cwd(),
@@ -357,7 +366,7 @@ const runFromConfig = async (
 	} = await resolveDevEnv(
 		devEnvContext(props, branchId, process.cwd(), shellEnv),
 	);
-	reportDevCredential(credential, props.env);
+	reportDevCredential(credential, props);
 
 	const units = await planFunctionsToUnits(
 		functions,

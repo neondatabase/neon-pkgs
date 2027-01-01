@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { contextBranch, readContextFile } from "../context.js";
 import {
 	captureShellEnv,
 	devEnvContext,
@@ -283,10 +284,47 @@ describe("neon dev's resolver context", () => {
 					fresh: ["AWS_SECRET_ACCESS_KEY"],
 					created: [],
 				},
-				env,
+				{ env },
 			),
 		);
 		expect(logged).toContain(`env pull --file ${quoted}\``);
+	});
+
+	it("keeps the staging pin and profile when refreshing beside a main pin", () => {
+		const contextFile = "team staging.neon";
+		for (const [file, branch] of [
+			[".neon", "main"],
+			[contextFile, "staging"],
+		] as const) {
+			writeFileSync(
+				join(cwd, file),
+				JSON.stringify({ projectId: "test", branch }),
+			);
+		}
+		const argv = process.argv;
+		try {
+			process.argv = [...argv, "dev", "--context-file", contextFile];
+			const logged = captureStderr(() =>
+				reportDevCredential(
+					{
+						keys: ["AWS_SECRET_ACCESS_KEY"],
+						fresh: ["AWS_SECRET_ACCESS_KEY"],
+						created: [],
+					},
+					{ env: ".env.staging", contextFile, profile: "work" },
+				),
+			);
+			expect(logged).toContain(
+				"env pull --file .env.staging --context-file 'team staging.neon' --profile work`",
+			);
+			const pin =
+				logged.match(/--context-file '([^']+)'/)?.[1] ?? ".neon";
+			expect(contextBranch(readContextFile(join(cwd, pin)))).toBe(
+				"staging",
+			);
+		} finally {
+			process.argv = argv;
+		}
 	});
 
 	it("says nothing when the credential was reused", () => {

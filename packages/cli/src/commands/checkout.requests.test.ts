@@ -1,12 +1,20 @@
 import { fork } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import emocks from "emocks";
 import express, { type RequestHandler } from "express";
-import { afterEach, describe, expect, test } from "vitest";
+import prompts from "prompts";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { getApiClient } from "../api.js";
 import { clearAuthContext, setAuthContext } from "../auth_context.js";
 import { readEnvFile } from "../env_file.js";
 import { handler } from "./checkout.js";
@@ -158,7 +166,143 @@ const withBucket: RequestHandler = (req, res, next) => {
 	} else next();
 };
 
+const withBranch = (existing: boolean): RequestHandler => {
+	const parent = { id: "br-main-branch-123456", name: "main", default: true };
+	const branch = {
+		id: "br-sunny-branch-123456",
+		name: "test_branch",
+		parent_id: parent.id,
+	};
+	return (req, res, next) => {
+		if (req.path !== "/projects/test/branches") return next();
+		if (req.method === "POST") {
+			existing = true;
+			res.send({ branch, endpoints: [], operations: [] });
+		} else {
+			res.send({ branches: existing ? [parent, branch] : [parent] });
+		}
+	};
+};
+
 describe("checkout requests", () => {
+	test.each(
+		[true, false].flatMap((envPull) => [
+			{ envPull, existing: false, complete: true },
+			{ envPull, existing: false, complete: false },
+			{ envPull, existing: true, complete: true },
+		]),
+	)("uses --env only on creation (existing: $existing, pull: $envPull, complete pair: $complete)", async ({
+		envPull,
+		existing,
+		complete,
+	}) => {
+		const dir = checkoutDir();
+		const app = crypto.randomUUID();
+		const secret = crypto.randomUUID();
+		const fallback = crypto.randomUUID();
+		const readable = crypto.randomUUID();
+		writeFileSync(
+			join(dir, ".env.staging"),
+			`AWS_ACCESS_KEY_ID=${app}\n${complete ? `AWS_SECRET_ACCESS_KEY=${secret}\n` : ""}`,
+		);
+		writeFileSync(
+			join(dir, "neon.ts"),
+			`
+			import { writeFileSync } from "node:fs";
+			export default {
+				buckets: { uploads: {} },
+				experimental: { hooks: { checkout: { after({ env }) {
+					writeFileSync("hook", JSON.stringify(env.storage));
+				} } } },
+			};`,
+		);
+		const seen: string[] = [];
+		const path = `${branchPath}/credentials`;
+		const apiHost = await startServer(
+			seen,
+			withBranch(existing),
+			withBucket,
+			(req, res, next) => {
+				switch (req.path) {
+					case path:
+						return res.send({
+							credentials: [app, fallback].map((id) => ({
+								token_id: id,
+								token_id_short: id.slice(0, 12),
+								name:
+									id === app
+										? "app"
+										: "Default object storage credential",
+								scopes: ["storage:read", "storage:write"],
+								principal_type: "user",
+								created_at: "2026-01-01T00:00:00Z",
+							})),
+						});
+					case `${path}/${app}/reveal`:
+						return res
+							.status(409)
+							.send({ message: "secret unavailable" });
+					case `${path}/${fallback}/reveal`:
+						return res.send({
+							token_id: fallback,
+							api_token: crypto.randomUUID(),
+							s3_secret_access_key: readable,
+						});
+					default:
+						next();
+				}
+			},
+		);
+		const cwd = process.cwd();
+		const stdin = process.stdin.isTTY;
+		const stdout = process.stdout.isTTY;
+		const apiKey = crypto.randomUUID();
+		try {
+			process.chdir(dir);
+			vi.stubEnv("CI", "false");
+			vi.stubEnv("AWS_ACCESS_KEY_ID", undefined);
+			vi.stubEnv("AWS_SECRET_ACCESS_KEY", crypto.randomUUID());
+			if (!existing) {
+				process.stdin.isTTY = process.stdout.isTTY = true;
+				prompts.inject([true]);
+			}
+			await handler({
+				apiClient: getApiClient({ apiKey, apiHost }),
+				apiKey,
+				apiHost,
+				output: "table",
+				contextFile: join(dir, ".neon"),
+				projectId: "test",
+				id: "test_branch",
+				create: existing,
+				env: ".env.staging",
+				envPull,
+			});
+		} finally {
+			process.chdir(cwd);
+			process.stdin.isTTY = stdin;
+			process.stdout.isTTY = stdout;
+			vi.unstubAllEnvs();
+		}
+		const useFile = !existing && complete;
+		const accessKeyId = useFile ? app : fallback;
+		const secretAccessKey = useFile ? secret : readable;
+		expect(
+			JSON.parse(readFileSync(join(dir, "hook"), "utf8")),
+		).toMatchObject({ accessKeyId, secretAccessKey });
+		const target = join(dir, ".env.local");
+		if (envPull) {
+			expect(readEnvFile(target)).toMatchObject({
+				AWS_ACCESS_KEY_ID: accessKeyId,
+				AWS_SECRET_ACCESS_KEY: secretAccessKey,
+			});
+		} else {
+			expect(existsSync(target)).toBe(false);
+		}
+		expect(seen.includes("POST /projects/test/branches")).toBe(!existing);
+		expect(seen).not.toContain(`POST ${path}`);
+	});
+
 	test("--create runs both after hooks once with Postgres and issues nothing when the pull cannot write", async () => {
 		const seen: string[] = [];
 		const dir = checkoutDir();
@@ -179,32 +323,7 @@ describe("checkout requests", () => {
 				} },
 			};`,
 		);
-		const parent = {
-			id: "br-main-branch-123456",
-			name: "main",
-			default: true,
-		};
-		const branch = {
-			id: "br-sunny-branch-123456",
-			name: "test_branch",
-			parent_id: parent.id,
-		};
-		let created = false;
-		const apiHost = await startServer(
-			seen,
-			withBucket,
-			(req, res, next) => {
-				if (req.path !== "/projects/test/branches") return next();
-				if (req.method === "POST") {
-					created = true;
-					res.send({ branch, endpoints: [], operations: [] });
-				} else {
-					res.send({
-						branches: created ? [parent, branch] : [parent],
-					});
-				}
-			},
-		);
+		const apiHost = await startServer(seen, withBucket, withBranch(false));
 
 		const result = await runCheckout(apiHost, ["--create"], dir);
 

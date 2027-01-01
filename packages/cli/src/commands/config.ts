@@ -2575,8 +2575,12 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 	/** Global `--color` flag; `false` forces the plain-text diff. */
 	color?: boolean;
 	env?: string;
-}): Promise<{ branchId: string; policyFailure?: string } | null> => {
-	loadEnvFileIfGiven(props.env);
+}): Promise<{
+	branchId: string;
+	policyFailure?: string;
+	fileEnv?: NodeJS.ProcessEnv;
+} | null> => {
+	const fileEnv = props.env ? loadEnvFileIfGiven(props.env)[0] : undefined;
 	let config: Config;
 	let configPath: string;
 	try {
@@ -2650,7 +2654,7 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 			...(props.apiHost ? { apiHost: props.apiHost } : {}),
 			...(props.runtimeApi ? { runtimeApi: props.runtimeApi } : {}),
 		});
-		return { branchId };
+		return { branchId, ...(fileEnv && { fileEnv }) };
 	} catch (err) {
 		// The branch exists but its policy didn't fully apply. Hand the id back so checkout
 		// pins it and reports the failure with the remediation, rather than aborting with an
@@ -2670,7 +2674,11 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 				...(props.apiHost ? { apiHost: props.apiHost } : {}),
 				...(props.runtimeApi ? { runtimeApi: props.runtimeApi } : {}),
 			});
-			return { branchId: err.branchId, policyFailure: err.reason };
+			return {
+				branchId: err.branchId,
+				policyFailure: err.reason,
+				...(fileEnv && { fileEnv }),
+			};
 		}
 		throw err;
 	}

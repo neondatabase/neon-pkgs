@@ -3025,7 +3025,10 @@ describe("createBranchFromPolicyOnCheckout", () => {
 				cwd,
 				env: envFile,
 			});
-			expect(created).toEqual({ branchId: NEW_BRANCH_ID });
+			expect(created).toEqual({
+				branchId: NEW_BRANCH_ID,
+				fileEnv: { RESEND_API_KEY: process.env.RESEND_API_KEY },
+			});
 		} finally {
 			delete process.env.RESEND_API_KEY;
 		}
