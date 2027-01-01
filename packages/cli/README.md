@@ -728,7 +728,7 @@ neon dev                       # loads .env, then .env.local (overrides .env)
 neon dev --env .env.staging    # loads only .env.staging
 ```
 
-`dev` writes nothing. To reuse the branch credential behind the AI Gateway and object storage, it reads only the file `env pull` writes (see [`env pull`](#env-pull)), so an override in the other file cannot pair one credential's key ID with another's secret. Without such a file it uses the branch's credentials, and creates one when none can be read.
+`dev` reads AI Gateway and Object Storage credentials from the file you pass to `--env`. By default it reads the file [`env pull`](#env-pull) writes. It checks the shell separately, so a key ID from one source stays paired with its secret. If neither source has a usable credential, `dev` checks the branch's credentials and creates one when none can be read. It leaves the files unchanged.
 
 **Where `.neon` lives**: `link` writes `.neon` into the **current working directory** by default. If an existing `.neon` is found in any parent directory, that file is reused — so commands run from a sub-directory of a linked project still pick up the project's context. One exception: run inside an app that has its own `package.json` and `neon.ts` (or `neon.mts`, `neon.js`, `neon.mjs`) but no `.neon`, under a linked folder, `link` writes the app's own `.neon` and pulls env vars into the app instead of relinking the folder. `link --clear` and `link --branch` alone still act on the folder's `.neon`. Other commands keep using the folder's `.neon` there and print a warning until the app is linked. To pin the location explicitly, pass `--context-file <path>`. `neon init` always writes `.neon` into the current directory.
 

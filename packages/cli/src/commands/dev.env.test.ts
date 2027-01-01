@@ -224,16 +224,14 @@ describe("neon dev's resolver context", () => {
 	it("puts the dotenv file before process.env, so its credentials win", () => {
 		writeFileSync(
 			join(cwd, ".env.local"),
-			"NEON_AI_GATEWAY_TOKEN=nt_live_credfake0001_secret\n",
+			"NEON_AI_GATEWAY_TOKEN=from-file\n",
 		);
 
 		const {
 			env: [file, shell],
 		} = devEnvContext(props, "br-1", cwd);
 
-		expect(file).toEqual({
-			NEON_AI_GATEWAY_TOKEN: "nt_live_credfake0001_secret",
-		});
+		expect(file).toEqual({ NEON_AI_GATEWAY_TOKEN: "from-file" });
 		expect(shell?.PATH).toBe(process.env.PATH);
 	});
 

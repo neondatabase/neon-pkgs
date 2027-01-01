@@ -106,8 +106,8 @@ export const builder = (argv: yargs.Argv) =>
 				"process.env resolve. A variable already set in the shell wins. `--env <file>`",
 				"loads only that file instead. Functions inherit every loaded variable.",
 				"",
-				"`dev` reuses the branch credential behind the AI Gateway and object storage from",
-				"the file `env pull` writes, and never writes to it. With no such file it reads the",
+				"`dev` reuses AI Gateway and Object Storage credentials from the --env file or,",
+				"by default, the file `env pull` writes. With no such file it reads the",
 				"branch's credentials, and creates one when none can be read.",
 			].join("\n"),
 		)
@@ -126,7 +126,10 @@ export const builder = (argv: yargs.Argv) =>
  *   `dev` as from the file, which need not be the branch's default.
  */
 export const devEnvContext = (
-	props: Pick<DevProps, "projectId" | "apiKey" | "apiHost" | "configDir"> & {
+	props: Pick<
+		DevProps,
+		"projectId" | "apiKey" | "apiHost" | "configDir" | "env"
+	> & {
 		contextFile?: string;
 	},
 	branchId: string | undefined,
@@ -137,7 +140,7 @@ export const devEnvContext = (
 		cwd,
 		...(props.contextFile ? { contextFile: props.contextFile } : {}),
 	};
-	const envFile = resolveEnvFilePath(location);
+	const envFile = resolveEnvFilePath(location, props.env);
 	return {
 		...location,
 		implyAiGateway: true,
@@ -169,9 +172,8 @@ export const reportDevCredential = (
 };
 
 export const handler = async (props: DevProps): Promise<void> => {
-	// Captured before the dotenv files load. Credential reuse keeps reading only the file
-	// `env pull` writes: mixing in .env.local could pair a pulled AWS_ACCESS_KEY_ID with a
-	// stale secret. Port selection reads PORT from it too.
+	// Keep shell and file credentials separate so one source's key ID can't
+	// be paired with the other's secret. Port selection also uses the shell.
 	const shellEnv = captureShellEnv();
 	const envFiles = formatEnvFiles(
 		loadDevEnvFiles(props, process.cwd()),

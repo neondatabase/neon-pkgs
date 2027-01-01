@@ -41,10 +41,12 @@ import yargs from "yargs/yargs";
 
 import { clearAuthContext, setAuthContext } from "../auth_context.js";
 import { writeClaimableCredentials } from "../claimable/state.js";
+import { resolveDevEnv } from "../dev/env.js";
 import { readEnvFile } from "../env_file.js";
 import { matchErrorCode } from "../errors.js";
 import { withTestUserinfo } from "../test_utils/connection_uri.js";
 import { applyCmd } from "./config.js";
+import { devEnvContext, planFunctionsToUnits } from "./dev.js";
 import {
 	type AutoPullResult,
 	autoPullEnvAfterPin,
@@ -2299,7 +2301,7 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 		const api = new FakeNeonApi({
 			...enabled,
 			getProjectBranchRealtimeSecret: async () => ({
-				secret: "nrt_live_1_previous",
+				secret: "previous",
 				pending: true,
 			}),
 		});
@@ -2450,16 +2452,14 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 		// A pull of only the Postgres variables of another branch leaves the branch id like this.
 		writeFileSync(
 			file,
-			"NEON_BRANCH_ID=br-other\nNEON_AI_GATEWAY_TOKEN=nt_live_abc_secret\n",
+			"NEON_BRANCH_ID=br-other\nNEON_AI_GATEWAY_TOKEN=saved\n",
 		);
 
 		await pull(baseProps(new UnsupportedCredentialsNeonApi(), cwd), {
 			bundled: true,
 		});
 
-		expect(readEnvFile(file).NEON_AI_GATEWAY_TOKEN).toBe(
-			"nt_live_abc_secret",
-		);
+		expect(readEnvFile(file).NEON_AI_GATEWAY_TOKEN).toBe("saved");
 	});
 
 	it("leaves AWS settings alone while it refreshes the other services", async () => {
@@ -3095,6 +3095,56 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 	});
 });
 
+it("neon dev --env passes the selected file's key to the Function without issuing one", async () => {
+	const cwd = mkdtempSync(join(tmpdir(), "neonctl-dev-key-"));
+	try {
+		const api = new DefaultCredsNeonApi();
+		const app = new StorageNeonApi();
+		const issued = await app.createCredential(PROJECT_ID, BRANCH_ID, {
+			name: "app",
+			scopes: ["storage:read", "storage:write"],
+			principalType: "user",
+		});
+		writeFileSync(
+			join(cwd, ".env"),
+			`AWS_ACCESS_KEY_ID=${issued.tokenId}\nAWS_SECRET_ACCESS_KEY=${issued.s3SecretAccessKey}\n`,
+		);
+		await pull({ ...baseProps(api, cwd), file: ".env.staging" });
+		api.credentials.push(...app.credentials);
+		const selected = readEnvFile(join(cwd, ".env.staging"));
+		expect(selected.AWS_ACCESS_KEY_ID).toBe(STORAGE_DEFAULT_TOKEN_ID);
+		const shell = { AWS_ACCESS_KEY_ID: issued.tokenId };
+		const context = devEnvContext(
+			{ ...baseProps(api, cwd), env: ".env.staging" },
+			BRANCH_ID,
+			cwd,
+			shell,
+		);
+		expect(context.env[1]).toBe(shell);
+		const { vars } = await resolveDevEnv({ ...context, api });
+		const [unit] = await planFunctionsToUnits(
+			[
+				{
+					slug: "hello",
+					name: "Hello",
+					source: "hello.ts",
+					port: 8787,
+					env: {},
+				},
+			],
+			vars,
+			8787,
+		);
+		expect(unit?.childEnv.AWS_ACCESS_KEY_ID).toBe(STORAGE_DEFAULT_TOKEN_ID);
+		expect(unit?.childEnv.AWS_SECRET_ACCESS_KEY).toBe(
+			selected.AWS_SECRET_ACCESS_KEY,
+		);
+		expect(api.createCalls).toBe(0);
+	} finally {
+		rmSync(cwd, { recursive: true, force: true });
+	}
+});
+
 describe("the env of a deploy.after hook", () => {
 	let cwd: string;
 	let hookEnvs: HookEnv[];
@@ -3151,38 +3201,40 @@ describe("the env of a deploy.after hook", () => {
 
 	it("has the key that the pull kept, without creating one when the branch has no default", async () => {
 		const api = new StorageNeonApi();
-		await api.createCredential(PROJECT_ID, BRANCH_ID, {
+		const issued = await api.createCredential(PROJECT_ID, BRANCH_ID, {
 			name: "app",
 			scopes: ["storage:read", "storage:write", "ai_gateway:invoke"],
 			principalType: "user",
 		});
 		writeFileSync(
 			join(cwd, ".env.local"),
-			`AWS_ACCESS_KEY_ID=cred-fake-0001\nAWS_SECRET_ACCESS_KEY=${"s3secret1".padEnd(64, "0")}\nNEON_AI_GATEWAY_TOKEN=nt_live_credfake0001_secret\n`,
+			`AWS_ACCESS_KEY_ID=${issued.tokenId}\nAWS_SECRET_ACCESS_KEY=${issued.s3SecretAccessKey}\nNEON_AI_GATEWAY_TOKEN=${issued.apiToken}\n`,
 		);
 
 		await deploy(api);
 
-		expect(hookEnvs[0]?.storage?.accessKeyId).toBe("cred-fake-0001");
+		expect(hookEnvs[0]?.storage?.accessKeyId).toBe(issued.tokenId);
+		expect(hookEnvs[0]?.aiGateway?.apiKey).toBe(issued.apiToken);
 		expect(api.createCalls).toBe(1);
 	});
 
 	it("has the key in the process env when the pull is skipped", async () => {
 		const api = new StorageNeonApi();
-		await api.createCredential(PROJECT_ID, BRANCH_ID, {
+		const issued = await api.createCredential(PROJECT_ID, BRANCH_ID, {
 			name: "app",
 			scopes: ["storage:read", "storage:write", "ai_gateway:invoke"],
 			principalType: "user",
 		});
-		vi.stubEnv("AWS_ACCESS_KEY_ID", "cred-fake-0001");
-		vi.stubEnv("NEON_AI_GATEWAY_TOKEN", "nt_live_credfake0001_secret");
+		vi.stubEnv("AWS_ACCESS_KEY_ID", issued.tokenId);
+		vi.stubEnv("NEON_AI_GATEWAY_TOKEN", issued.apiToken);
 		try {
 			await deploy(api, { envPull: false });
 		} finally {
 			vi.unstubAllEnvs();
 		}
 
-		expect(hookEnvs[0]?.storage?.accessKeyId).toBe("cred-fake-0001");
+		expect(hookEnvs[0]?.storage?.accessKeyId).toBe(issued.tokenId);
+		expect(hookEnvs[0]?.aiGateway?.apiKey).toBe(issued.apiToken);
 		expect(api.createCalls).toBe(1);
 	});
 
@@ -3245,11 +3297,13 @@ describe("the env of a deploy.after hook", () => {
 		const api = new DefaultCredsNeonApi();
 		await deploy(api);
 		const reveal = api.revealCredential.bind(api);
-		const rotated = `nt_live_${GATEWAY_DEFAULT_SHORT}_rotated`;
-		api.revealCredential = async (...args) => ({
-			...(await reveal(...args)),
-			apiToken: rotated,
-		});
+		const rotated = crypto.randomUUID();
+		api.revealCredential = async (...args) => {
+			const current = await reveal(...args);
+			return current.tokenId === GATEWAY_DEFAULT_TOKEN_ID
+				? { ...current, apiToken: rotated }
+				: current;
+		};
 
 		await deploy(api);
 
@@ -3275,7 +3329,7 @@ describe("the env of a deploy.after hook", () => {
 		const api = new DefaultCredsNeonApi();
 		api.credentials.splice(1, 1);
 		vi.stubEnv("AWS_REGION", "eu-west-1");
-		vi.stubEnv("NEON_AI_GATEWAY_TOKEN", "nt_live_previous_secret");
+		vi.stubEnv("NEON_AI_GATEWAY_TOKEN", "previous");
 		try {
 			const logged = await deploy(api, { envFiles: ["missing/.env"] });
 
