@@ -444,11 +444,12 @@ const isTreeEntry = (value: unknown): value is TreeEntry =>
 	typeof value.type === "string" &&
 	typeof value.sha === "string";
 
-const fetchTree = async (
+export const fetchSkillsTree = async (
 	source: string,
+	ref: string,
 	env: NodeJS.ProcessEnv,
-): Promise<TreeEntry[]> => {
-	const url = `https://api.github.com/repos/${source}/git/trees/HEAD?recursive=1`;
+) => {
+	const url = `https://api.github.com/repos/${source}/git/trees/${encodeURIComponent(ref)}?recursive=1`;
 	const body = await readFromGitHub(
 		url,
 		`the file tree of ${source}`,
@@ -473,7 +474,12 @@ const fetchTree = async (
 			return response.json();
 		},
 	);
-	if (!isRecord(body) || !Array.isArray(body.tree)) {
+	if (
+		!isRecord(body) ||
+		!Array.isArray(body.tree) ||
+		typeof body.sha !== "string" ||
+		!/^[0-9a-f]{40}$/.test(body.sha)
+	) {
 		throw new Error(
 			`GitHub returned an unexpected file tree for ${source}.`,
 		);
@@ -481,7 +487,14 @@ const fetchTree = async (
 	if (body.truncated === true) {
 		throw new Error(`GitHub truncated the file tree of ${source}.`);
 	}
-	return body.tree.filter(isTreeEntry);
+	// GitHub caches raw HEAD files independently of the tree API.
+	const revision = body.sha;
+	const entries = body.tree.filter(isTreeEntry);
+	return {
+		entries,
+		contentHashes: (folder: string) =>
+			fetchContentHashes(source, revision, folder, entries),
+	};
 };
 
 const SYMLINK_MODE = "120000";
@@ -495,6 +508,7 @@ const inV1 = (entry: TreeEntry, path: string): boolean => {
 
 const fetchContentHashes = async (
 	source: string,
+	revision: string,
 	folder: string,
 	tree: readonly TreeEntry[],
 ): Promise<{ content: string; contentCrlf: string; contentV2: string }> => {
@@ -508,7 +522,7 @@ const fetchContentHashes = async (
 				.map(encodeURIComponent)
 				.join("/");
 			const bytes = await readFromGitHub(
-				`https://raw.githubusercontent.com/${source}/HEAD/${path}`,
+				`https://raw.githubusercontent.com/${source}/${revision}/${path}`,
 				`${entry.path} in ${source}`,
 				{},
 				async (response) => {
@@ -601,11 +615,11 @@ export const refreshSkillsCheckCache = async ({
 	const requests = folderRequests(skills, previous);
 	const folders: Record<string, RemoteFolder> = {};
 	for (const source of new Set(requests.map((request) => request.source))) {
-		const tree = await fetchTree(source, env);
+		const tree = await fetchSkillsTree(source, "HEAD", env);
 		for (const request of requests) {
 			if (request.source !== source) continue;
 			const key = folderKey(request);
-			const node = tree.find(
+			const node = tree.entries.find(
 				(entry) =>
 					entry.type === "tree" && entry.path === request.folder,
 			);
@@ -626,7 +640,7 @@ export const refreshSkillsCheckCache = async ({
 						}
 					: undefined;
 			if (request.content && hashes === undefined) {
-				hashes = await fetchContentHashes(source, request.folder, tree);
+				hashes = await tree.contentHashes(request.folder);
 			}
 			folders[key] = { tree: node.sha, ...hashes };
 		}

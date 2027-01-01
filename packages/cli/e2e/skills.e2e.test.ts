@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
+import { AGENT_SKILLS_SOURCE } from "../src/skills/catalog.js";
+import { fetchSkillsTree } from "../src/skills/freshness.js";
 import { npmEnvForIsolatedHome } from "../src/test_utils/npm_env.js";
 import { runCli } from "./helpers.js";
 
@@ -160,6 +162,19 @@ describe("neon skills install", () => {
 });
 
 describe("neon skills status", () => {
+	it("hashes files from the revision of the tree even after HEAD moves", async () => {
+		// The first revision of skills/neon contained only SKILL.md.
+		const tree = await fetchSkillsTree(
+			AGENT_SKILLS_SOURCE,
+			"83a68bb66a760593ab5c5b2ac5ffa576dcb9e46f",
+			process.env,
+		);
+		const hashes = await tree.contentHashes("skills/neon");
+		expect(hashes.contentV2).toBe(
+			"cb3ea999536a3ee3c02e4bd403a48e21dce69a44450515e3762e72ebfaf32de2",
+		);
+	});
+
 	it("matches a fresh project install, then flags it once the lock falls behind", async () => {
 		const { app, neon } = machine();
 		const install = await neon(
