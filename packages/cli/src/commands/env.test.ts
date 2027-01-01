@@ -13,6 +13,7 @@ import { join } from "node:path";
 import type {
 	CreateCredentialInput,
 	GetConnectionUriInput,
+	HookEnv,
 	NeonApi,
 	NeonAuthSnapshot,
 	NeonBranchSnapshot,
@@ -40,9 +41,12 @@ import yargs from "yargs/yargs";
 
 import { clearAuthContext, setAuthContext } from "../auth_context.js";
 import { writeClaimableCredentials } from "../claimable/state.js";
+import { resolveDevEnv } from "../dev/env.js";
 import { readEnvFile } from "../env_file.js";
 import { matchErrorCode } from "../errors.js";
 import { withTestUserinfo } from "../test_utils/connection_uri.js";
+import { applyCmd } from "./config.js";
+import { devEnvContext, planFunctionsToUnits } from "./dev.js";
 import {
 	type AutoPullResult,
 	autoPullEnvAfterPin,
@@ -307,6 +311,12 @@ class FakeNeonApi implements NeonApi {
 	}
 }
 
+const LIVE_AUTH = {
+	projectId: "auth-project",
+	jwksUrl: "https://auth.fake.neon.tech/.well-known/jwks.json",
+	baseUrl: "https://auth.fake.neon.tech",
+};
+
 /**
  * A branch with object storage enabled (one bucket), so env-pull's tier-2 path (`pullConfig`
  * -> `fetchEnv`) resolves the branch credential and emits the `AWS_*` storage vars. Keeps a
@@ -350,6 +360,20 @@ class StorageNeonApi extends FakeNeonApi {
 	}
 	override async listCredentials(): Promise<NeonCredentialMeta[]> {
 		return this.credentials.filter((c) => c.revokedAt === undefined);
+	}
+	override async revealCredential(
+		_projectId: string,
+		_branchId: string,
+		tokenId: string,
+	): Promise<NeonCredentialReveal> {
+		const found = this.credentials.findIndex((c) => c.tokenId === tokenId);
+		const meta = this.credentials[found];
+		if (!meta) throw new Error(`unknown credential ${tokenId}`);
+		return {
+			tokenId,
+			apiToken: `nt_live_${meta.tokenIdShort}_secret`,
+			s3SecretAccessKey: `s3secret${found + 1}`.padEnd(64, "0"),
+		};
 	}
 	override async revokeCredential(
 		_projectId: string,
@@ -730,7 +754,7 @@ describe("env pull", () => {
 		// The placeholder named no credential, so there was nothing of ours to revoke.
 		expect(api.credentials.filter((c) => c.revokedAt).length).toBe(0);
 		// And the user is told which values are new, so they can update anything holding the old ones.
-		expect(logged).toContain("* new credential value");
+		expect(logged).toContain("* new credential, created by this pull");
 		expect(logged).toContain("AWS_ACCESS_KEY_ID*");
 	});
 
@@ -771,46 +795,50 @@ describe("env pull", () => {
 		await pull(baseProps(api, cwd));
 
 		expect(api.createCalls).toBe(0);
-		expect(api.revealCalls).toBe(1);
 		expect(readFileSync(join(cwd, ".env.local"), "utf8")).toBe(afterFirst);
 	});
 
-	it("replaces a leftover neon-env mint with the storage default and revokes the mint", async () => {
+	it("keeps the file's working storage key although the branch has a default", async () => {
+		const minting = new StorageNeonApi();
+		await pull(baseProps(minting, cwd));
 		const api = new DefaultCredsNeonApi();
-		api.credentials.push({
-			tokenId: "cred-fake-0001",
-			tokenIdShort: "credfake0001",
-			name: "neon-env main",
-			scopes: ["storage:read", "storage:write"],
-			principalType: "user",
-			branchId: BRANCH_ID,
-			createdAt: "2026-01-01T00:00:00Z",
-		});
-		writeFileSync(
-			join(cwd, ".env"),
-			[
-				"AWS_ACCESS_KEY_ID=cred-fake-0001",
-				`AWS_SECRET_ACCESS_KEY=${"s3secret1".padEnd(64, "0")}`,
-				"",
-			].join("\n"),
+		api.credentials.push(...minting.credentials);
+
+		await pull(baseProps(api, cwd));
+
+		expect(readEnvFile(join(cwd, ".env.local")).AWS_ACCESS_KEY_ID).toBe(
+			minting.credentials[0]?.tokenId,
 		);
+		expect(api.createCalls).toBe(0);
+		expect(api.credentials.filter((c) => c.revokedAt)).toEqual([]);
+	});
+
+	it.each([
+		["has a default key", () => new DefaultCredsNeonApi()],
+		["has only the key of an earlier pull", () => new StorageNeonApi()],
+	])("repeated pulls and a pull into a second file change no credentials when the branch %s", async (_, createApi) => {
+		const api = createApi();
+		await pull(baseProps(api, cwd));
+		const credentials = structuredClone(api.credentials);
+		const created = api.createCalls;
 
 		const logged = await captureLog(async () => {
 			await pull(baseProps(api, cwd));
+			await pull({ ...baseProps(api, cwd), file: ".env.second" });
+			await pull({
+				...baseProps(api, cwd),
+				file: ".env.third",
+				services: ["object-storage"],
+			});
 		});
 
-		const env = readEnvFile(join(cwd, ".env"));
-		expect(env.AWS_ACCESS_KEY_ID).toBe(STORAGE_DEFAULT_TOKEN_ID);
-		expect(
-			api.credentials.find((c) => c.tokenId === "cred-fake-0001")
-				?.revokedAt,
-		).toBeDefined();
-		expect(
-			api.credentials.find((c) => c.tokenId === STORAGE_DEFAULT_TOKEN_ID)
-				?.revokedAt,
-		).toBeUndefined();
-		expect(logged).toContain("* new credential value");
-		expect(logged).toContain("Revoked the credential it replaced");
+		expect(api.credentials).toEqual(credentials);
+		expect(api.createCalls).toBe(created);
+		expect(logged).not.toContain("*");
+		const keyIds = [".env.local", ".env.second", ".env.third"].map(
+			(file) => readEnvFile(join(cwd, file)).AWS_ACCESS_KEY_ID,
+		);
+		expect(new Set(keyIds)).toEqual(new Set([credentials[0]?.tokenId]));
 	});
 
 	it("reveals both platform defaults when the AI Gateway is implied", async () => {
@@ -940,9 +968,6 @@ describe("env pull --service", () => {
 	});
 
 	it("says nothing about a previous credential on a first pull, because there isn't one", async () => {
-		// `credential.issued` is also true when nothing was persisted, so a message keyed off
-		// it would send someone hunting the Console for a credential that never existed —
-		// on the first run of the flagship example, no less.
 		const logged = await captureLog(async () => {
 			await pull({
 				...baseProps(new StorageNeonApi(), cwd),
@@ -950,50 +975,20 @@ describe("env pull --service", () => {
 			});
 		});
 
-		expect(logged).toContain("* new credential value");
+		expect(logged).toContain("* new credential, created by this pull");
 		expect(logged).not.toContain("Left the credential it replaced live");
 	});
 
-	it("names the credential a scoped pull replaced but left live", async () => {
-		const api = new StorageNeonApi();
-		await pull(baseProps(api, cwd), { implyAiGateway: true });
-		dropEnvLine(join(cwd, ".env.local"), "AWS_SECRET_ACCESS_KEY");
-
-		const logged = await captureLog(async () => {
-			await pull({
-				...baseProps(api, cwd),
-				services: ["object-storage"],
-			});
-		});
-
-		expect(logged).toContain(
-			"Left the credential it replaced live (cred-fake-0001)",
-		);
-	});
-
-	it("does not revoke a shared credential when replacing only the half it was scoped to", async () => {
-		// Object storage and the AI Gateway share one branch credential, and the resolver
-		// revokes whatever the persisted secrets name once it mints a replacement. A scoped
-		// pull resolves part of the branch, so it cannot know the credential it supersedes
-		// also backs a service it isn't rewriting — revoking would kill the gateway while its
-		// still-present, now dead token stays on disk.
+	it("restores a missing storage secret without touching the AI Gateway token that shares the key", async () => {
 		const api = new StorageNeonApi();
 		await pull(baseProps(api, cwd), { implyAiGateway: true });
 		const shared = readEnvFile(join(cwd, ".env.local"));
-		expect(shared.AWS_ACCESS_KEY_ID).toBe("cred-fake-0001");
-		expect(shared.NEON_AI_GATEWAY_TOKEN).toBe(
-			"nt_live_credfake0001_secret",
-		);
-
-		// Half the storage secret goes missing — a truncated copy/paste, a partially edited
-		// file — so the storage half can no longer be reused and has to be re-minted.
 		dropEnvLine(join(cwd, ".env.local"), "AWS_SECRET_ACCESS_KEY");
+
 		await pull({ ...baseProps(api, cwd), services: ["object-storage"] });
 
-		const after = readEnvFile(join(cwd, ".env.local"));
-		expect(after.AWS_ACCESS_KEY_ID).toBe("cred-fake-0002");
-		// The gateway token is untouched, and the credential behind it is still live.
-		expect(after.NEON_AI_GATEWAY_TOKEN).toBe("nt_live_credfake0001_secret");
+		expect(readEnvFile(join(cwd, ".env.local"))).toEqual(shared);
+		expect(api.createCalls).toBe(1);
 		expect(api.credentials.filter((c) => c.revokedAt)).toEqual([]);
 	});
 
@@ -1733,6 +1728,41 @@ describe("env pull on a claimable project", () => {
 		expect(api.credentialCreateCalls).toBe(0);
 	});
 
+	it("keeps the Auth variables the file has while Auth is enabled", async () => {
+		writeFileSync(join(cwd, "neon.ts"), "export default {};\n");
+		writeFileSync(
+			join(cwd, ".env.local"),
+			"NEON_AUTH_BASE_URL=https://auth-previous.fake.neon.tech\n" +
+				"NEON_REALTIME_URL=wss://realtime-previous.fake.neon.tech/v1\n",
+		);
+		const api = new FakeNeonApi({ getNeonAuth: async () => LIVE_AUTH });
+
+		await pull(claimableProps(api, cwd));
+
+		const env = readEnvFile(join(cwd, ".env.local"));
+		expect(env.NEON_AUTH_BASE_URL).toBe(LIVE_AUTH.baseUrl);
+		expect(env).not.toHaveProperty("NEON_REALTIME_URL");
+		expect(api.credentialCreateCalls).toBe(0);
+	});
+
+	it("removes the variables of Realtime that is being turned off", async () => {
+		writeFileSync(join(cwd, "neon.ts"), "export default {};\n");
+		const file = join(cwd, ".env.local");
+		writeFileSync(file, "NEON_REALTIME_URL=old\n");
+		let reads = 0;
+		const api = new FakeNeonApi({
+			getProjectBranchRealtime: async () => {
+				reads += 1;
+				return { enabled: reads === 1, pending: reads === 1 };
+			},
+		});
+
+		await pull(claimableProps(api, cwd));
+
+		expect(readEnvFile(file)).not.toHaveProperty("NEON_REALTIME_URL");
+		expect(readEnvFile(file).DATABASE_URL).toBeDefined();
+	});
+
 	it("fails when neon.ts declares functions", async () => {
 		writeFileSync(
 			join(cwd, "neon.ts"),
@@ -1997,6 +2027,461 @@ describe("env pull with optional services (init after a new neon.ts)", () => {
 	});
 });
 
+const FUNCTIONS_ONLY_POLICY =
+	"export default { functions: { hello: { name: 'Hello', source: './hello.ts' } } };\n";
+
+describe("env pull with a neon.ts that omits a service the file has", () => {
+	const enabled: FakeOverrides = {
+		getNeonAuth: async () => LIVE_AUTH,
+		getNeonDataApi: async () => ({
+			url: "https://data.fake.neon.tech/neondb/rest/v1",
+		}),
+		getProjectBranchRealtime: async () => ({
+			enabled: true,
+			pending: false,
+			invocationUrl: "https://realtime.fake.neon.tech/v1",
+		}),
+	};
+	const SERVICE_KEYS = [
+		"NEON_AUTH_BASE_URL",
+		"NEON_AUTH_JWKS_URL",
+		"NEON_DATA_API_URL",
+		"NEON_REALTIME_URL",
+		"NEON_REALTIME_SECRET",
+	];
+	let cwd: string;
+	let file: string;
+	const writePolicy = (policy: string): void => {
+		writeFileSync(join(cwd, "neon.ts"), policy);
+	};
+	beforeEach(() => {
+		cwd = mkdtempSync(join(tmpdir(), "neonctl-env-omitted-"));
+		file = join(cwd, ".env.local");
+	});
+	afterEach(() => {
+		rmSync(cwd, { recursive: true, force: true });
+	});
+
+	it.each([
+		["the pull in deploy, link, and checkout", { bundled: true }],
+		["a plain pull", { implyAiGateway: true }],
+	])("keeps the variables of enabled services in %s", async (_, opts) => {
+		const api = new FakeNeonApi(enabled);
+		await pull(baseProps(api, cwd));
+		const before = readFileSync(file, "utf8");
+		expect(Object.keys(readEnvFile(file))).toEqual(
+			expect.arrayContaining(SERVICE_KEYS),
+		);
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+
+		const result = await pull(baseProps(api, cwd), opts);
+
+		expect(readFileSync(file, "utf8")).toBe(before);
+		expect(result).toMatchObject({ files: [{ removed: [] }] });
+		expect(api.credentialCreateCalls).toBe(0);
+	});
+
+	it("keeps them while a bucket neon.ts declares is not deployed yet", async () => {
+		const api = new FakeNeonApi(enabled);
+		await pull(baseProps(api, cwd));
+		writePolicy("export default { buckets: { assets: {} } };\n");
+
+		const result = await pull(baseProps(api, cwd), { bundled: true });
+
+		expect(result).toMatchObject({
+			files: [{ removed: [] }],
+			undeployed: ["bucket:assets"],
+		});
+		expect(Object.keys(readEnvFile(file))).toEqual(
+			expect.arrayContaining(SERVICE_KEYS),
+		);
+	});
+
+	it("replaces another branch's values with this branch's", async () => {
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+		writeFileSync(
+			file,
+			"NEON_BRANCH_ID=br-previous\nNEON_AUTH_BASE_URL=https://auth-previous.fake.neon.tech\n",
+		);
+
+		await pull(baseProps(new FakeNeonApi(enabled), cwd), { bundled: true });
+
+		expect(readEnvFile(file)).toMatchObject({
+			NEON_BRANCH_ID: BRANCH_ID,
+			NEON_AUTH_BASE_URL: LIVE_AUTH.baseUrl,
+		});
+	});
+
+	describe("with several databases", () => {
+		const urlOf = (name: string, host = "ep-current"): string =>
+			`https://${host}.apirest.fake.neon.tech/${name}/rest/v1`;
+		const line = (url: string): string => `NEON_DATA_API_URL=${url}\n`;
+		const urlsAfterPull = async (
+			databases: readonly string[],
+			withDataApi: readonly string[],
+			saved: readonly string[],
+			onRead: (database: string) => void = () => {},
+		): Promise<(string | undefined)[]> => {
+			const names = saved.map((_, index) => `.env.${index}`);
+			writePolicy(
+				`export default { envFiles: ${JSON.stringify(names)} };\n`,
+			);
+			names.forEach((name, index) => {
+				writeFileSync(join(cwd, name), saved[index] ?? "");
+			});
+			const api = new FakeNeonApi({
+				getNeonDataApi: async (_project, _branch, database) => {
+					onRead(database);
+					return withDataApi.includes(database)
+						? { url: urlOf(database) }
+						: null;
+				},
+			});
+			api.listBranchDatabases = async (_project, branchId) =>
+				databases.map((name) => ({
+					name,
+					branchId,
+					ownerName: "neondb_owner",
+				}));
+			await pull(
+				{ ...baseProps(api, cwd), roleName: "neondb_owner" },
+				{ bundled: true },
+			);
+			return names.map(
+				(name) => readEnvFile(join(cwd, name)).NEON_DATA_API_URL,
+			);
+		};
+
+		it("follows the Data API of each file's own database to another branch", async () => {
+			const app = line(urlOf("app", "ep-previous"));
+			const neondb = line(urlOf("neondb", "ep-previous"));
+			const both = ["app", "neondb"];
+			expect(await urlsAfterPull(both, both, [app, neondb])).toEqual([
+				urlOf("app"),
+				urlOf("neondb"),
+			]);
+			expect(await urlsAfterPull(both, both, [neondb, app])).toEqual([
+				urlOf("neondb"),
+				urlOf("app"),
+			]);
+		});
+
+		it("removes it when that database has no Data API on the branch, and does not add another's later", async () => {
+			const pullTwice = async (saved: readonly string[]) => {
+				const urls = await urlsAfterPull(
+					["app", "neondb"],
+					["neondb"],
+					saved,
+				);
+				return urls.map((url) => (url ? line(url) : ""));
+			};
+			const first = await pullTwice([
+				line(urlOf("app")),
+				line(urlOf("neondb")),
+			]);
+			expect(first).toEqual(["", line(urlOf("neondb"))]);
+			expect(await pullTwice(first)).toEqual(first);
+		});
+
+		it.each([
+			[
+				"a trailing slash",
+				`${urlOf("app", "ep-previous")}/`,
+				urlOf("app"),
+			],
+			["a reference", "$APP_DATA_API_URL", "$APP_DATA_API_URL"],
+			["a malformed database name", urlOf("app%"), urlOf("app%")],
+			["an encoded name", urlOf("%61pp", "ep-previous"), urlOf("app")],
+			[
+				"a path before the database",
+				"https://ep-previous.fake.neon.tech/proj/app/rest/v1",
+				urlOf("app"),
+			],
+		])("does not move a value with %s to another database", async (_, saved, expected) => {
+			const both = ["app", "neondb"];
+			expect(await urlsAfterPull(both, both, [line(saved)])).toEqual([
+				expected,
+			]);
+		});
+
+		it("reads only the databases that the files use", async () => {
+			const both = ["app", "neondb"];
+			const reads: string[] = [];
+			await urlsAfterPull(both, both, [line(urlOf("app"))], (database) =>
+				reads.push(database),
+			);
+			expect(reads).toEqual(["app"]);
+		});
+
+		it("fills an empty value for neondb or the only database", async () => {
+			expect(
+				await urlsAfterPull(
+					["app", "neondb"],
+					["app", "neondb"],
+					[line("")],
+				),
+			).toEqual([urlOf("neondb")]);
+			expect(await urlsAfterPull(["app"], ["app"], [line("")])).toEqual([
+				urlOf("app"),
+			]);
+		});
+	});
+
+	it("removes them once the service is disabled on the branch", async () => {
+		await pull(baseProps(new FakeNeonApi(enabled), cwd));
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+		const api = new FakeNeonApi({
+			...enabled,
+			getProjectBranchRealtime: async () => ({
+				enabled: false,
+				pending: false,
+			}),
+		});
+
+		const result = await pull(baseProps(api, cwd), { bundled: true });
+
+		expect(result).toMatchObject({
+			files: [{ removed: ["NEON_REALTIME_URL", "NEON_REALTIME_SECRET"] }],
+		});
+		expect(readEnvFile(file).NEON_AUTH_BASE_URL).toBe(LIVE_AUTH.baseUrl);
+	});
+
+	it.each([
+		["neon.ts is deployed", FUNCTIONS_ONLY_POLICY],
+		[
+			"neon.ts has a missing bucket",
+			"export default { buckets: { missing: {} } };\n",
+		],
+	])("removes the variables of Realtime that is being turned off when %s", async (_, policy) => {
+		await pull(baseProps(new FakeNeonApi(enabled), cwd));
+		writePolicy(policy);
+		let reads = 0;
+		const api = new FakeNeonApi({
+			...enabled,
+			getProjectBranchRealtime: async () => {
+				reads += 1;
+				return { enabled: reads === 1, pending: reads === 1 };
+			},
+		});
+
+		const result = await pull(baseProps(api, cwd), { bundled: true });
+
+		expect(result).toMatchObject({
+			files: [{ removed: ["NEON_REALTIME_URL", "NEON_REALTIME_SECRET"] }],
+		});
+	});
+
+	it("fails and leaves the file as it is when the Realtime change does not finish", async () => {
+		await pull(baseProps(new FakeNeonApi(enabled), cwd));
+		const before = readFileSync(file, "utf8");
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+		const api = new FakeNeonApi({
+			...enabled,
+			getProjectBranchRealtime: async () => ({
+				enabled: true,
+				pending: true,
+			}),
+		});
+		vi.stubEnv("NEON_REALTIME_POLL_INTERVAL_MS", "1");
+		vi.stubEnv("NEON_REALTIME_POLL_TIMEOUT_MS", "10");
+		try {
+			await expect(
+				pull(baseProps(api, cwd), { bundled: true }),
+			).rejects.toThrow("Timed out waiting for a Realtime change");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+
+		expect(readFileSync(file, "utf8")).toBe(before);
+	});
+
+	it("fails when the Realtime secret stays pending", async () => {
+		await pull(baseProps(new FakeNeonApi(enabled), cwd));
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+		const api = new FakeNeonApi({
+			...enabled,
+			getProjectBranchRealtimeSecret: async () => ({
+				secret: "previous",
+				pending: true,
+			}),
+		});
+		vi.stubEnv("NEON_REALTIME_POLL_TIMEOUT_MS", "10");
+		try {
+			await expect(
+				pull(baseProps(api, cwd), { bundled: true }),
+			).rejects.toThrow("Timed out waiting for a Realtime change");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it("fills a variable that a pull of another branch left empty", async () => {
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+		writeFileSync(file, "NEON_AUTH_BASE_URL=\nNEON_DATA_API_URL=\n");
+
+		await pull(baseProps(new FakeNeonApi(enabled), cwd), { bundled: true });
+
+		expect(readEnvFile(file)).toMatchObject({
+			NEON_AUTH_BASE_URL: LIVE_AUTH.baseUrl,
+			NEON_DATA_API_URL: "https://data.fake.neon.tech/neondb/rest/v1",
+		});
+	});
+
+	it("removes them when neon.ts sets the service to false", async () => {
+		const api = new FakeNeonApi(enabled);
+		await pull(baseProps(api, cwd));
+		writePolicy("export default { dataApi: false };\n");
+
+		await pull(baseProps(api, cwd), { bundled: true });
+
+		const pulled = readEnvFile(file);
+		expect(pulled).not.toHaveProperty("NEON_DATA_API_URL");
+		expect(pulled.NEON_AUTH_BASE_URL).toBe(LIVE_AUTH.baseUrl);
+	});
+
+	it.each([
+		["is deployed", FUNCTIONS_ONLY_POLICY],
+		["lacks a bucket", "export default { buckets: { missing: {} } };\n"],
+	])("adds no other variable of a service the file has one of when neon.ts %s", async (_, policy) => {
+		writePolicy(policy);
+		const names = ["NEON_REALTIME_URL", "NEON_AI_GATEWAY_BASE_URL"];
+		writeFileSync(file, names.map((name) => `${name}=old\n`).join(""));
+		const api = new FakeNeonApi(enabled);
+
+		await pull(baseProps(api, cwd), { bundled: true });
+
+		const pulled = readEnvFile(file);
+		expect(pulled.NEON_REALTIME_URL).toContain("realtime.fake.neon.tech");
+		expect(pulled.NEON_AI_GATEWAY_BASE_URL).toContain(BRANCH_ID);
+		expect(pulled).not.toHaveProperty("NEON_REALTIME_SECRET");
+		expect(pulled).not.toHaveProperty("NEON_AI_GATEWAY_TOKEN");
+		expect(api.credentialCreateCalls).toBe(0);
+	});
+
+	it.each([
+		["false", undefined],
+		["true", "https://data.fake.neon.tech/neondb/rest/v1"],
+	])("replaces any saved Data API value when neon.ts sets dataApi to %s", async (dataApi, expected) => {
+		writePolicy(`export default { auth: true, dataApi: ${dataApi} };\n`);
+		writeFileSync(file, "NEON_DATA_API_URL=$APP_DATA_API_URL\n");
+
+		await pull(baseProps(new FakeNeonApi(enabled), cwd), { bundled: true });
+
+		expect(readEnvFile(file).NEON_DATA_API_URL).toBe(expected);
+	});
+
+	it("does not write one app's Realtime secret to another app's file", async () => {
+		writePolicy('export default { envFiles: [".env.web", ".env.api"] };\n');
+		const [web, api] = [join(cwd, ".env.web"), join(cwd, ".env.api")];
+		writeFileSync(web, "NEON_REALTIME_URL=old\n");
+		writeFileSync(api, "NEON_REALTIME_URL=old\nNEON_REALTIME_SECRET=old\n");
+
+		await pull(baseProps(new FakeNeonApi(enabled), cwd), { bundled: true });
+
+		expect(readEnvFile(web).NEON_REALTIME_URL).toContain("fake.neon.tech");
+		expect(readEnvFile(web)).not.toHaveProperty("NEON_REALTIME_SECRET");
+		expect(readEnvFile(api).NEON_REALTIME_SECRET).toMatch(/^nrt_live_/);
+	});
+
+	it("does not add an enabled service that the file does not have", async () => {
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+
+		await pull(baseProps(new FakeNeonApi(enabled), cwd));
+
+		const pulled = readEnvFile(file);
+		for (const key of SERVICE_KEYS) expect(pulled).not.toHaveProperty(key);
+	});
+
+	it("leaves the file as it is when a service's state cannot be read", async () => {
+		await pull(baseProps(new FakeNeonApi(enabled), cwd));
+		const before = readFileSync(file, "utf8");
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+		const api = new FakeNeonApi({
+			...enabled,
+			getNeonAuth: async () => {
+				throw new PlatformError(ErrorCode.ServerError, "HTTP 503", {
+					details: { status: 503 },
+				});
+			},
+		});
+
+		await expect(
+			pull(baseProps(api, cwd), { bundled: true }),
+		).rejects.toThrow("HTTP 503");
+
+		expect(readFileSync(file, "utf8")).toBe(before);
+	});
+
+	it("keeps an AI Gateway token that shares its credential with Object Storage", async () => {
+		const minting = new StorageNeonApi();
+		await pull(baseProps(minting, cwd), { implyAiGateway: true });
+		const before = readEnvFile(file);
+		expect(before.NEON_AI_GATEWAY_TOKEN).toBeDefined();
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+		const api = new DefaultCredsNeonApi();
+		api.credentials.push(...minting.credentials);
+
+		await pull(baseProps(api, cwd), { bundled: true });
+
+		expect(readEnvFile(file)).toEqual(before);
+		expect(api.credentials.filter((c) => c.revokedAt)).toEqual([]);
+	});
+
+	it("keeps this branch's AI Gateway token when credentials cannot be listed", async () => {
+		await pull(baseProps(new FakeNeonApi(), cwd), { implyAiGateway: true });
+		const before = readEnvFile(file);
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+
+		let result: PullOutcome | undefined;
+		const logged = await captureLog(async () => {
+			result = await pull(
+				baseProps(new UnsupportedCredentialsNeonApi(), cwd),
+				{ bundled: true },
+			);
+		});
+
+		expect(readEnvFile(file)).toEqual(before);
+		expect(result).toMatchObject({ skipped: ["ai-gateway"] });
+		expect(logged).toContain(
+			"Could not reach the AI Gateway's credentials",
+		);
+	});
+
+	it("keeps an AI Gateway token saved without its base URL when credentials cannot be listed", async () => {
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+		// A pull of only the Postgres variables of another branch leaves the branch id like this.
+		writeFileSync(
+			file,
+			"NEON_BRANCH_ID=br-other\nNEON_AI_GATEWAY_TOKEN=saved\n",
+		);
+
+		await pull(baseProps(new UnsupportedCredentialsNeonApi(), cwd), {
+			bundled: true,
+		});
+
+		expect(readEnvFile(file).NEON_AI_GATEWAY_TOKEN).toBe("saved");
+	});
+
+	it("leaves AWS settings alone while it refreshes the other services", async () => {
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+		writeFileSync(
+			file,
+			`AWS_PROFILE=work\nAWS_REGION=eu-west-1\nNEON_AUTH_BASE_URL=${LIVE_AUTH.baseUrl}\n`,
+		);
+		const api = new StorageNeonApi(enabled);
+
+		await pull(baseProps(api, cwd), { implyAiGateway: true });
+
+		const pulled = readEnvFile(file);
+		expect(pulled).toMatchObject({
+			AWS_PROFILE: "work",
+			AWS_REGION: "eu-west-1",
+		});
+		expect(pulled).not.toHaveProperty("AWS_ENDPOINT_URL_S3");
+		expect(api.createCalls).toBe(0);
+	});
+});
+
 /** A branch with a bucket and Realtime, both of which carry secrets. */
 const realtimeStorageApi = (): StorageNeonApi =>
 	new StorageNeonApi({
@@ -2115,8 +2600,133 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 			withheld: ["object-storage"],
 		});
 		expect(stripAnsi(logged)).toContain(
-			"Not pulled      Object Storage, to keep the AWS_* keys already in .env. Use `neon env pull -s object-storage` to replace them.",
+			"Not pulled      Object Storage, to keep the AWS_* variables already in .env. Use `neon env pull -s object-storage` to replace them.",
 		);
+	});
+
+	it.each([
+		["an AWS profile", "AWS_PROFILE=work\nAWS_REGION=eu-west-1\n"],
+		[
+			"another provider's endpoint",
+			"AWS_ENDPOINT_URL_S3=https://acct.r2.cloudflarestorage.com\nAWS_REGION=auto\n",
+		],
+		[
+			"an AWS access key",
+			"AWS_ACCESS_KEY_ID=AKIAOWNKEY\nAWS_SECRET_ACCESS_KEY=own-secret\n",
+		],
+	])("leaves out object storage when the file has %s", async (_, aws) => {
+		const file = join(cwd, ".env");
+		for (const opts of [{ bundled: true }, { implyAiGateway: true }]) {
+			writeFileSync(file, aws);
+
+			const result = await pull(
+				baseProps(realtimeStorageApi(), cwd),
+				opts,
+			);
+
+			expect(readFileSync(file, "utf8")).toContain(aws);
+			expect(readEnvFile(file).NEON_REALTIME_SECRET).toBeDefined();
+			expect(result).toMatchObject({ withheld: ["object-storage"] });
+		}
+	});
+
+	it.each([
+		[
+			"--file",
+			{ file: join("my app", ".env.local") },
+			"my app/.env.local",
+			"",
+		],
+		[
+			"--context-file",
+			{ contextFile: join("my app", ".neon") },
+			"my app/.env.local",
+			` --project-id ${PROJECT_ID} --branch ${BRANCH_ID}`,
+		],
+		[
+			"a second --context-file next to .neon",
+			{ contextFile: ".neon.other" },
+			undefined,
+			` --project-id ${PROJECT_ID} --branch ${BRANCH_ID}`,
+		],
+	])("prints a command that replaces the AWS_* variables in the file that %s named", async (_, flags, named, branchFlags) => {
+		mkdirSync(join(cwd, "my app"));
+		writeFileSync(join(cwd, ".neon"), "{}");
+		const file = join(cwd, named ?? ".env.local");
+		writeFileSync(file, "AWS_PROFILE=work\n");
+		const api = realtimeStorageApi();
+
+		const logged = await captureLog(async () => {
+			await pull({ ...baseProps(api, cwd), ...flags }, { bundled: true });
+		});
+
+		expect(stripAnsi(logged)).toContain(
+			`Use \`neon env pull -s object-storage${branchFlags}${named ? ` --file '${named}'` : ""}\` to replace them`,
+		);
+		const printed = ["pull", "-s", "object-storage"];
+		await builder(yargs().exitProcess(false)).parseAsync(
+			[...printed, ...(named ? ["--file", named] : [])],
+			baseProps(api, cwd),
+		);
+		expect(readEnvFile(file).AWS_ENDPOINT_URL_S3).toBe(
+			`https://${BRANCH_ID}.storage.fake.neon.tech`,
+		);
+	});
+
+	it.each([
+		["missing/.env", "does not exist"],
+		["package.json/.env", "is not a directory"],
+		["dangling/.env", "does not exist"],
+	])("creates no credential for --file %s, whose directory %s", async (file, problem) => {
+		writeFileSync(join(cwd, "package.json"), "{}");
+		mkdirSync(join(cwd, "dangling"));
+		symlinkSync(join(cwd, "gone", ".env"), join(cwd, "dangling", ".env"));
+		const api = new StorageNeonApi();
+		await expect(pull({ ...baseProps(api, cwd), file })).rejects.toThrow(
+			problem,
+		);
+		expect(api.createCalls).toBe(0);
+	});
+
+	it("writes through a --file symlink whose target does not exist yet", async () => {
+		symlinkSync(".env.shared", join(cwd, ".env.link"));
+		await pull({
+			...baseProps(new StorageNeonApi(), cwd),
+			file: ".env.link",
+		});
+		expect(
+			readEnvFile(join(cwd, ".env.shared")).AWS_ACCESS_KEY_ID,
+		).toBeDefined();
+	});
+
+	it("uses the shell's key pair when the file has only its id and Neon can't show the secret", async () => {
+		const api = new StorageNeonApi();
+		await api.createCredential(PROJECT_ID, BRANCH_ID, {
+			name: "app",
+			scopes: ["storage:read", "storage:write"],
+			principalType: "user",
+		});
+		api.revealCredential = async () => {
+			throw new PlatformError(ErrorCode.Conflict, "secret unavailable");
+		};
+		const file = join(cwd, ".env.local");
+		writeFileSync(file, "AWS_ACCESS_KEY_ID=cred-fake-0001\n");
+		vi.stubEnv("AWS_ACCESS_KEY_ID", "cred-fake-0001");
+		vi.stubEnv("AWS_SECRET_ACCESS_KEY", "shell-secret");
+		try {
+			await pull({
+				...baseProps(api, cwd),
+				services: ["object-storage"],
+			});
+		} finally {
+			vi.unstubAllEnvs();
+		}
+
+		expect(readEnvFile(file)).toMatchObject({
+			AWS_ACCESS_KEY_ID: "cred-fake-0001",
+			AWS_SECRET_ACCESS_KEY: "shell-secret",
+		});
+		expect(api.createCalls).toBe(1);
 	});
 
 	it("fills empty AWS_* placeholders with object storage", async () => {
@@ -2485,6 +3095,337 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 	});
 });
 
+it("neon dev --env passes the selected file's key to the Function without issuing one", async () => {
+	const cwd = mkdtempSync(join(tmpdir(), "neonctl-dev-key-"));
+	try {
+		const api = new DefaultCredsNeonApi();
+		const app = new StorageNeonApi();
+		const issued = await app.createCredential(PROJECT_ID, BRANCH_ID, {
+			name: "app",
+			scopes: ["storage:read", "storage:write"],
+			principalType: "user",
+		});
+		writeFileSync(
+			join(cwd, ".env"),
+			`AWS_ACCESS_KEY_ID=${issued.tokenId}\nAWS_SECRET_ACCESS_KEY=${issued.s3SecretAccessKey}\n`,
+		);
+		await pull({ ...baseProps(api, cwd), file: ".env.staging" });
+		api.credentials.push(...app.credentials);
+		const selected = readEnvFile(join(cwd, ".env.staging"));
+		expect(selected.AWS_ACCESS_KEY_ID).toBe(STORAGE_DEFAULT_TOKEN_ID);
+		const shell = { AWS_ACCESS_KEY_ID: issued.tokenId };
+		const context = devEnvContext(
+			{ ...baseProps(api, cwd), env: ".env.staging" },
+			BRANCH_ID,
+			cwd,
+			shell,
+		);
+		expect(context.env[1]).toBe(shell);
+		const { vars } = await resolveDevEnv({ ...context, api });
+		const [unit] = await planFunctionsToUnits(
+			[
+				{
+					slug: "hello",
+					name: "Hello",
+					source: "hello.ts",
+					port: 8787,
+					env: {},
+				},
+			],
+			vars,
+			8787,
+		);
+		expect(unit?.childEnv.AWS_ACCESS_KEY_ID).toBe(STORAGE_DEFAULT_TOKEN_ID);
+		expect(unit?.childEnv.AWS_SECRET_ACCESS_KEY).toBe(
+			selected.AWS_SECRET_ACCESS_KEY,
+		);
+		expect(api.createCalls).toBe(0);
+	} finally {
+		rmSync(cwd, { recursive: true, force: true });
+	}
+});
+
+describe("the env of a deploy.after hook", () => {
+	let cwd: string;
+	let hookEnvs: HookEnv[];
+	const deploy = async (
+		api: FakeNeonApi,
+		opts: { envPull?: boolean; envFiles?: string[]; env?: string } = {},
+	): Promise<string> => {
+		const config = join(cwd, "neon.ts");
+		writeFileSync(
+			config,
+			`export default {
+				buckets: { assets: {} },
+				aiGateway: true,
+				envFiles: ${JSON.stringify(opts.envFiles ?? [".env.local"])},
+				experimental: { hooks: { deploy: {
+					after: ({ env }) => { globalThis.__hookEnvs.push(env); },
+				} } },
+			};\n`,
+		);
+		return await captureLog(async () => {
+			await applyCmd({
+				...baseProps(api, cwd),
+				config,
+				...(opts.env ? { env: opts.env } : {}),
+				envPull: opts.envPull ?? true,
+			});
+		});
+	};
+	beforeEach(() => {
+		cwd = mkdtempSync(join(tmpdir(), "neonctl-hook-env-"));
+		hookEnvs = [];
+		Object.assign(globalThis, { __hookEnvs: hookEnvs });
+	});
+	afterEach(() => {
+		Reflect.deleteProperty(globalThis, "__hookEnvs");
+		rmSync(cwd, { recursive: true, force: true });
+	});
+
+	it.each([
+		true,
+		false,
+	])("has the key the pull created, without a second one (env pull: %s)", async (envPull) => {
+		const api = new StorageNeonApi();
+
+		await deploy(api, { envPull });
+		await deploy(api, { envPull });
+
+		expect(api.createCalls).toBe(1);
+		expect(hookEnvs).toHaveLength(2);
+		for (const env of hookEnvs) {
+			expect(env.storage?.accessKeyId).toBe(api.credentials[0]?.tokenId);
+			expect(env.aiGateway?.apiKey).toBeDefined();
+		}
+	}, 20_000);
+
+	it("has the key that the pull kept, without creating one when the branch has no default", async () => {
+		const api = new StorageNeonApi();
+		const issued = await api.createCredential(PROJECT_ID, BRANCH_ID, {
+			name: "app",
+			scopes: ["storage:read", "storage:write", "ai_gateway:invoke"],
+			principalType: "user",
+		});
+		writeFileSync(
+			join(cwd, ".env.local"),
+			`AWS_ACCESS_KEY_ID=${issued.tokenId}\nAWS_SECRET_ACCESS_KEY=${issued.s3SecretAccessKey}\nNEON_AI_GATEWAY_TOKEN=${issued.apiToken}\n`,
+		);
+
+		await deploy(api);
+
+		expect(hookEnvs[0]?.storage?.accessKeyId).toBe(issued.tokenId);
+		expect(hookEnvs[0]?.aiGateway?.apiKey).toBe(issued.apiToken);
+		expect(api.createCalls).toBe(1);
+	});
+
+	it.each([
+		{ envPull: true, complete: true },
+		{ envPull: false, complete: true },
+		{ envPull: true, complete: false },
+		{ envPull: false, complete: false },
+	])("keeps --env and shell pairs separate on a 409 (pull: $envPull, complete file: $complete)", async ({
+		envPull,
+		complete,
+	}) => {
+		const api = new DefaultCredsNeonApi();
+		const app = crypto.randomUUID();
+		const secret = crypto.randomUUID();
+		const fallback = await api.revealCredential(
+			PROJECT_ID,
+			BRANCH_ID,
+			STORAGE_DEFAULT_TOKEN_ID,
+		);
+		api.credentials.push({
+			...api.credentials[0]!,
+			tokenId: app,
+			tokenIdShort: app.slice(0, 12),
+			name: "app",
+		});
+		const reveal = api.revealCredential.bind(api);
+		api.revealCredential = async (...args) => {
+			if (args[2] === app)
+				throw new PlatformError(
+					ErrorCode.Conflict,
+					"secret unavailable",
+				);
+			return reveal(...args);
+		};
+		const env = join(cwd, ".env.staging");
+		writeFileSync(
+			env,
+			`AWS_ACCESS_KEY_ID=${app}\n${complete ? `AWS_SECRET_ACCESS_KEY=${secret}\n` : ""}`,
+		);
+		vi.stubEnv("AWS_ACCESS_KEY_ID", undefined);
+		vi.stubEnv("AWS_SECRET_ACCESS_KEY", crypto.randomUUID());
+		try {
+			await deploy(api, { envPull, env });
+		} finally {
+			vi.unstubAllEnvs();
+		}
+
+		const accessKeyId = complete ? app : fallback.tokenId;
+		const secretAccessKey = complete ? secret : fallback.s3SecretAccessKey;
+		expect(hookEnvs[0]?.storage).toMatchObject({
+			accessKeyId,
+			secretAccessKey,
+		});
+		const target = join(cwd, ".env.local");
+		if (envPull) {
+			expect(readEnvFile(target)).toMatchObject({
+				AWS_ACCESS_KEY_ID: accessKeyId,
+				AWS_SECRET_ACCESS_KEY: secretAccessKey,
+			});
+		} else {
+			expect(existsSync(target)).toBe(false);
+		}
+		expect(api.createCalls).toBe(0);
+	});
+
+	it("has the key in the process env when the pull is skipped", async () => {
+		const api = new StorageNeonApi();
+		const issued = await api.createCredential(PROJECT_ID, BRANCH_ID, {
+			name: "app",
+			scopes: ["storage:read", "storage:write", "ai_gateway:invoke"],
+			principalType: "user",
+		});
+		vi.stubEnv("AWS_ACCESS_KEY_ID", issued.tokenId);
+		vi.stubEnv("NEON_AI_GATEWAY_TOKEN", issued.apiToken);
+		try {
+			await deploy(api, { envPull: false });
+		} finally {
+			vi.unstubAllEnvs();
+		}
+
+		expect(hookEnvs[0]?.storage?.accessKeyId).toBe(issued.tokenId);
+		expect(hookEnvs[0]?.aiGateway?.apiKey).toBe(issued.apiToken);
+		expect(api.createCalls).toBe(1);
+	});
+
+	it.each([
+		["storage", "Default object storage credential"],
+		["aiGateway", "Default AI gateway credential"],
+	] as const)("gets nothing for %s when its credential fails and one is created for the other service", async (service, name) => {
+		const api = new DefaultCredsNeonApi();
+		const failing = api.credentials.find((c) => c.name === name);
+		api.credentials.splice(0, 2, ...(failing ? [failing] : []));
+		api.revealCredential = async () => {
+			throw new PlatformError(ErrorCode.ServerError, "HTTP 503");
+		};
+
+		await deploy(api, { envPull: false });
+
+		const other = service === "storage" ? "aiGateway" : "storage";
+		expect(hookEnvs[0]).not.toHaveProperty(service);
+		expect(hookEnvs[0]).toHaveProperty(other);
+		expect(api.createCalls).toBe(1);
+	});
+
+	it("leaves a shell hook without another branch's variables when credentials cannot be read", async () => {
+		const api = new StorageNeonApi();
+		api.listCredentials = async () => {
+			throw new PlatformError(ErrorCode.ServerError, "HTTP 503");
+		};
+		const config = join(cwd, "neon.ts");
+		const script = join(cwd, "hook.mjs");
+		const output = join(cwd, "hook.json");
+		writeFileSync(
+			script,
+			`import { writeFileSync } from "node:fs";
+			const { DATABASE_URL, AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID } = process.env;
+			writeFileSync(${JSON.stringify(output)}, JSON.stringify([Boolean(DATABASE_URL), AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID]));\n`,
+		);
+		writeFileSync(
+			config,
+			`export default {
+				buckets: { assets: {} },
+				experimental: { hooks: { deploy: { after: ${JSON.stringify(`node ${script}`)} } } },
+			};\n`,
+		);
+		vi.stubEnv("AWS_ENDPOINT_URL_S3", "https://br-previous.storage.fake");
+		vi.stubEnv("AWS_ACCESS_KEY_ID", "cred-previous");
+		try {
+			await applyCmd({ ...baseProps(api, cwd), config, envPull: true });
+		} finally {
+			vi.unstubAllEnvs();
+		}
+
+		expect(JSON.parse(readFileSync(output, "utf8"))).toEqual([
+			true,
+			null,
+			null,
+		]);
+	});
+
+	it("has the current AI Gateway token after the default was rotated", async () => {
+		const api = new DefaultCredsNeonApi();
+		await deploy(api);
+		const reveal = api.revealCredential.bind(api);
+		const rotated = crypto.randomUUID();
+		api.revealCredential = async (...args) => {
+			const current = await reveal(...args);
+			return current.tokenId === GATEWAY_DEFAULT_TOKEN_ID
+				? { ...current, apiToken: rotated }
+				: current;
+		};
+
+		await deploy(api);
+
+		expect(hookEnvs[1]?.aiGateway?.apiKey).toBe(rotated);
+	}, 20_000);
+
+	it("has the Postgres variables, and no key is created, after a pull that could not write", async () => {
+		const api = new StorageNeonApi();
+
+		const logged = await deploy(api, { envFiles: ["missing/.env"] });
+
+		expect(hookEnvs).toHaveLength(1);
+		expect(hookEnvs[0]?.postgres.databaseUrl).toBe(POOLED_DATABASE_URL);
+		expect(hookEnvs[0]).not.toHaveProperty("storage");
+		expect(hookEnvs[0]).not.toHaveProperty("aiGateway");
+		expect(api.createCalls).toBe(0);
+		expect(logged).toContain(
+			"The after hook runs without Object Storage variables",
+		);
+	});
+
+	it("has the Object Storage key when only the AI Gateway has no credential", async () => {
+		const api = new DefaultCredsNeonApi();
+		api.credentials.splice(1, 1);
+		vi.stubEnv("AWS_REGION", "eu-west-1");
+		vi.stubEnv("NEON_AI_GATEWAY_TOKEN", "previous");
+		try {
+			const logged = await deploy(api, { envFiles: ["missing/.env"] });
+
+			expect(hookEnvs[0]?.storage?.accessKeyId).toBe(
+				STORAGE_DEFAULT_TOKEN_ID,
+			);
+			expect(hookEnvs[0]).not.toHaveProperty("aiGateway");
+			expect(process.env.AWS_REGION).toBe("eu-west-1");
+			expect(process.env.NEON_AI_GATEWAY_TOKEN).toBeUndefined();
+			expect(logged).toContain(
+				"The after hook runs without AI Gateway variables",
+			);
+			expect(api.createCalls).toBe(0);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it("has the Postgres variables when credentials cannot be read", async () => {
+		const api = new StorageNeonApi();
+		api.listCredentials = async () => {
+			throw new PlatformError(ErrorCode.ServerError, "HTTP 503");
+		};
+
+		await deploy(api);
+
+		expect(hookEnvs).toHaveLength(1);
+		expect(hookEnvs[0]?.postgres.databaseUrl).toBe(POOLED_DATABASE_URL);
+		expect(api.createCalls).toBe(0);
+	});
+});
+
 describe("env pull with envFiles in neon.ts", () => {
 	const ENV_FILES = [
 		"apps/web/.env.local",
@@ -2723,6 +3664,101 @@ describe("env pull with envFiles in neon.ts", () => {
 		}
 	});
 
+	describe("when the API reports no Auth URL", () => {
+		const otherUrl = "https://auth-other.fake.neon.tech";
+		const { baseUrl: liveUrl, ...withoutUrl } = LIVE_AUTH;
+		const urlsAfterPull = async (
+			saved: readonly string[],
+			policy = "",
+			jwksUrl = LIVE_AUTH.jwksUrl,
+		): Promise<(string | undefined)[]> => {
+			writePolicy(`${policy}envFiles: ${JSON.stringify(ENV_FILES)}`);
+			saved.forEach((content, index) => {
+				writeFileSync(join(cwd, ENV_FILES[index] ?? ""), content);
+			});
+			const api = new FakeNeonApi({
+				getNeonAuth: async () => ({ ...withoutUrl, jwksUrl }),
+			});
+			await pull(baseProps(api, cwd), { bundled: true });
+			return ENV_FILES.map(
+				(file) => readEnvFile(join(cwd, file)).NEON_AUTH_BASE_URL,
+			);
+		};
+
+		const line = (url: string): string => `NEON_AUTH_BASE_URL=${url}\n`;
+		const unrelatedUrl = "https://auth.example.com";
+
+		it.each([
+			["declares", "auth: true, ", liveUrl],
+			["omits", "", undefined],
+		])("writes the saved URL that matches the JWKS URL to the files that use it when neon.ts %s Auth", async (_, policy, third) => {
+			const all = [liveUrl, liveUrl, third];
+			for (const saved of [
+				[line(otherUrl), line(liveUrl)],
+				[line(liveUrl), line(otherUrl)],
+				[line(""), line(liveUrl)],
+			]) {
+				expect(await urlsAfterPull(saved, policy)).toEqual(all);
+			}
+		});
+
+		it("does not take a URL that is only a prefix of the JWKS URL for the match", async () => {
+			const jwks = "https://auth.fake.neon.tech/neondb/auth/jwks.json";
+			const prefix = "https://auth.fake.neon.tech/neondb";
+			const match = `${prefix}/auth`;
+			for (const saved of [
+				[line(prefix), line(match)],
+				[line(match), line(prefix)],
+			]) {
+				expect(
+					await urlsAfterPull(saved, "auth: true, ", jwks),
+				).toEqual([match, match, match]);
+			}
+		});
+
+		it("drops a URL that belongs to another saved JWKS URL from every file", async () => {
+			const jwks = `NEON_AUTH_JWKS_URL=${otherUrl}/.well-known/jwks.json\n`;
+			expect(
+				await urlsAfterPull([
+					jwks + line(otherUrl),
+					line(unrelatedUrl),
+					line(otherUrl),
+				]),
+			).toEqual(["", unrelatedUrl, ""]);
+		});
+
+		it("keeps each file's own URL when none matches, and copies none", async () => {
+			expect(
+				await urlsAfterPull([
+					`NEON_AUTH_JWKS_URL=${otherUrl}/keys\n${line(otherUrl)}`,
+					line(unrelatedUrl),
+					"",
+				]),
+			).toEqual([otherUrl, unrelatedUrl, undefined]);
+		});
+	});
+
+	it.each([
+		["with", `NEON_AUTH_JWKS_URL=${LIVE_AUTH.jwksUrl}\n`],
+		["without", ""],
+	])("keeps a saved Auth URL %s a JWKS URL on a pull of that variable alone when the API reports none", async (_, jwks) => {
+		const { baseUrl, ...withoutUrl } = LIVE_AUTH;
+		const file = join(cwd, "apps/web/.env.local");
+		const saved = `NEON_BRANCH_ID=br-other\nNEON_AUTH_BASE_URL=${baseUrl}\n${jwks}`;
+		writeFileSync(file, saved);
+
+		await pull({
+			...baseProps(
+				new FakeNeonApi({ getNeonAuth: async () => withoutUrl }),
+				cwd,
+			),
+			file: "apps/web/.env.local",
+			envKeys: ["NEON_AUTH_BASE_URL"],
+		});
+
+		expect(readFileSync(file, "utf8")).toBe(saved);
+	});
+
 	it("reuses one branch credential across the files instead of minting per file", async () => {
 		writePolicy(
 			`buckets: { assets: {} }, envFiles: ${JSON.stringify(ENV_FILES)}`,
@@ -2742,6 +3778,38 @@ describe("env pull with envFiles in neon.ts", () => {
 			(file) => readEnvFile(join(cwd, file)).AWS_ACCESS_KEY_ID,
 		);
 		expect(keyIds).toEqual(Array(3).fill("cred-fake-0001"));
+	});
+
+	it.each([
+		["first", 0],
+		["second", 1],
+	])("uses the only working key, which is in the %s file, instead of creating one", async (_, working) => {
+		writePolicy(
+			'buckets: { assets: {} }, envFiles: ["apps/web/.env.local", "apps/api/.env.local"]',
+		);
+		const files = ["apps/web/.env.local", "apps/api/.env.local"].map(
+			(file) => join(cwd, file),
+		);
+		const api = new StorageNeonApi();
+		await api.createCredential(PROJECT_ID, BRANCH_ID, {
+			name: "app",
+			scopes: ["storage:read", "storage:write"],
+			principalType: "user",
+		});
+		files.forEach((file, index) => {
+			const id = index === working ? "cred-fake-0001" : "cred-stale";
+			writeFileSync(
+				file,
+				`AWS_ACCESS_KEY_ID=${id}\nAWS_SECRET_ACCESS_KEY=saved\nAWS_ENDPOINT_URL_S3=https://${BRANCH_ID}.storage.fake.neon.tech\n`,
+			);
+		});
+
+		await pull(baseProps(api, cwd));
+
+		expect(api.createCalls).toBe(1);
+		for (const file of files) {
+			expect(readEnvFile(file).AWS_ACCESS_KEY_ID).toBe("cred-fake-0001");
+		}
 	});
 
 	it("never pairs one file's storage key id with another file's secret", async () => {

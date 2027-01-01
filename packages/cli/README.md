@@ -599,7 +599,7 @@ The human-readable summary line goes to stderr and the diff body to stdout, so `
 
 `env pull` writes the linked branch's Neon environment variables into a local dotenv file: an existing `.env`, else an existing `.env.local`; with neither, `.env` in a Nuxt app (a `nuxt.config.*` file in the project directory), since Nuxt loads only `.env` by default, and `.env.local` everywhere else (override with `--file <path>`). Only Neon-managed keys are written (see the table below); any other lines in the file are preserved. The branch comes from the closest `.neon` file, so no `--branch` is needed (pass `--branch <id|name>` to target another branch).
 
-In a monorepo with `neon.ts` at the root, list each app's file with `envFiles`, relative to `neon.ts`. A pull without `--file`, `--service`, or `--env`, including the one in `link`, `checkout`, and `deploy`, then writes the same variables to every listed file, from any directory under `neon.ts`, and prints each one:
+In a monorepo with `neon.ts` at the root, list each app's file with `envFiles`, relative to `neon.ts`. A pull without `--file`, `--service`, or `--env`, including the one in `link`, `checkout`, and `deploy`, then writes the same variables to every listed file (except those of a service that `neon.ts` leaves out, which stay in the files that have them), from any directory under `neon.ts`, and prints each one:
 
 ```ts
 export default defineConfig({
@@ -621,8 +621,8 @@ Pulled 5 Neon variables into 2 files
 **What gets pulled**, in precedence order:
 
 1. **`--service` and/or `--env`**, when you pass either — their union is the complete selection, ignoring `neon.ts` and unselected branch variables. `--service` adds a service's complete variable bundle; `--env` adds only the individual variables you name.
-2. **`neon.ts`**, when the working directory has one — the policy is the source of truth, same as `neon dev` and `neon deploy`. Declared function URLs are derived from the branch connection host; the function does not have to be deployed.
-3. **Everything the branch has** otherwise — Postgres, Neon Auth, the Data API, object storage, and function invocation URLs read back from the branch, plus the AI Gateway. The gateway has no branch-level state to read back, so a bare `env pull` asks for it rather than detecting it and may mint a branch credential. To leave it out, name only what you do want with `--service` and/or `--env`.
+2. **`neon.ts`**, when the working directory has one — the policy is the source of truth, same as `neon dev` and `neon deploy`. A pull also refreshes the Auth, Data API, Realtime, and AI Gateway variables that a file already has when `neon.ts` leaves the service out and the branch has it. With `envFiles`, each file gets only those it has. It removes them when the service is off on the branch or `neon.ts` sets it to `false`. Declared function URLs are derived from the branch connection host; the function does not have to be deployed.
+3. **Everything the branch has** otherwise — Postgres, Neon Auth, the Data API, object storage, and function invocation URLs read back from the branch, plus the AI Gateway. Object storage is left out when the file has your own AWS setup: `AWS_PROFILE`, an `AWS_ENDPOINT_URL_S3` that isn't Neon's, or an `AWS_ACCESS_KEY_ID` that AWS issued (`AKIA…`, `ASIA…`). The gateway has no branch-level state to read back, so a bare `env pull` asks for it rather than detecting it and may mint a branch credential. To leave it out, name only what you do want with `--service` and/or `--env`.
 
 On an unclaimed Claimable Neon project, `neon.ts` is still the source of truth when it only declares Postgres, Auth, and the Data API. A `neon.ts` that declares AI Gateway, Functions, or Object Storage fails: those cannot be used until the project is claimed. Without a `neon.ts`, a bare pull writes provisioned Postgres, Auth, and Data API. Naming AI Gateway, Functions, or Object Storage with `--service` / `--env` warns and writes nothing for them. `--config` selects the policy file, the same flag as `claim create` and `config plan`.
 
@@ -680,9 +680,11 @@ Every services flag in the CLI takes those three spellings, the same value synta
 
 **A scoped pull is scoped in both directions.** An unscoped `env pull` owns the Neon-named variables: pointing a directory at a branch without Neon Auth prunes the stale `NEON_AUTH_*` lines. `--service` narrows that to the services you named, while `--env` narrows it to the exact keys you named, so `env pull -e DATABASE_URL` never touches `DATABASE_URL_UNPOOLED`. (`AWS_*` names collide with credentials you may set yourself, so a pull removes them only when they are another branch's Neon Object Storage credentials; see below.)
 
-**A scoped pull also never revokes a credential.** Where an unscoped pull revokes the credential it replaces, a scoped one leaves the old one live — it can't tell which other variables still use it. It says so when it happens; revoke it in the Neon Console if nothing does.
+**A pull keeps the credentials in the file while they work**, meaning that they are live on the branch and, for Object Storage, have read and write access. It writes their current secret, which `neon credentials rotate` changes. With `envFiles`, all files get the first one that works. Otherwise it writes the branch's `Default object storage credential` or `Default AI gateway credential`, else the newest one that an earlier pull created. Only when none can be read does it create one, which the summary marks with `*`. To give one app its own key, run `neon credentials create --name app --scope storage:read --scope storage:write` and put it in that app's file.
 
-`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` must be selected together. Neon issues them as one object-storage credential; pulling only one would pair a fresh half with whatever old half remains in the file.
+**A pull never revokes a credential**, since a deployed app or another checkout may use the same one. Revoke one that nothing uses with `neon credentials revoke <token-id>`.
+
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` must be selected together. Neon issues them as one object-storage credential; pulling only one could pair it with the other half of a different credential.
 
 Naming a service the branch does not have is an error, not an empty pull:
 
@@ -712,7 +714,7 @@ WARNING: Removed AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL_S3 f
 - **No Object Storage when the file holds a value for `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` without a Neon `AWS_ENDPOINT_URL_S3`.** Those keys are your own (AWS, R2, MinIO), and writing would overwrite them. The summary says so:
 
 ```text
-  Not pulled      Object Storage, to keep the AWS_* keys already in .env. Use `neon env pull -s object-storage` to replace them.
+  Not pulled      Object Storage, to keep the AWS_* variables already in .env. Use `neon env pull -s object-storage` to replace them.
 ```
 
 If you'd rather not keep env vars on disk, inject them at runtime instead with `neon-env run -- <your dev command>` (from `@neon/env`) or `neon dev`, and pass `--no-env-pull` to `link` / `checkout`.
@@ -726,7 +728,7 @@ neon dev                       # loads .env, then .env.local (overrides .env)
 neon dev --env .env.staging    # loads only .env.staging
 ```
 
-`dev` writes nothing. To reuse the branch credential behind the AI Gateway and object storage, it reads only the file `env pull` writes (see [`env pull`](#env-pull)), so an override in the other file cannot pair one credential's key ID with another's secret. Without a file to read from it issues one on every start and leaves the last one live — it has nowhere to keep it, and so cannot name it to revoke it. It says so when it happens; run `env pull` (or just `link` / `checkout`) once and restarts reuse the credential instead.
+`dev` reads AI Gateway and Object Storage credentials from the file you pass to `--env`. By default it reads the file [`env pull`](#env-pull) writes. It checks the shell separately, so a key ID from one source stays paired with its secret. If neither source has a usable credential, `dev` checks the branch's credentials and creates one when none can be read. It leaves the files unchanged.
 
 **Where `.neon` lives**: `link` writes `.neon` into the **current working directory** by default. If an existing `.neon` is found in any parent directory, that file is reused — so commands run from a sub-directory of a linked project still pick up the project's context. One exception: run inside an app that has its own `package.json` and `neon.ts` (or `neon.mts`, `neon.js`, `neon.mjs`) but no `.neon`, under a linked folder, `link` writes the app's own `.neon` and pulls env vars into the app instead of relinking the folder. `link --clear` and `link --branch` alone still act on the folder's `.neon`. Other commands keep using the folder's `.neon` there and print a warning until the app is linked. To pin the location explicitly, pass `--context-file <path>`. `neon init` always writes `.neon` into the current directory.
 

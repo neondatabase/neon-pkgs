@@ -146,11 +146,9 @@ const realtimeEnv = {
 		NEON_REALTIME_SECRET: "secret",
 	},
 	credential: {
-		issued: false,
 		keys: [],
 		fresh: [],
-		revoked: [],
-		superseded: [],
+		created: [],
 	},
 };
 

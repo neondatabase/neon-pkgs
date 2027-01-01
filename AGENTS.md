@@ -390,11 +390,10 @@ with `@neon/config-runtime` (imperative `inspect`/`plan`/`apply` + function depl
 | `@neon/config` / `@neon/config/v1` | `neon.ts` policies, apps, anything embedding the toolchain | None. Never reads `process.env` or a file |
 
 `@neon/env` draws the same line, but **not** with a second entry point. Everything it publishes
-is pure. The stateful half — `fetchEnvReusingSecrets`, which reads an env source and mints and
-revokes branch credentials — lives in the private `@neon-internals/env-core`, bundled into
-`@neon/env` and the `neon` CLI. It was published at `@neon/env/runtime` until 0.16.0; its only consumers
-were our own two CLIs, and a library that revokes credentials because you imported it is one you
-cannot safely embed. See `packages/env/CONTRIBUTING.md`.
+is pure. The stateful half — `fetchEnvReusingSecrets`, which reads an env source and keeps the
+credentials it names — lives in the private `@neon-internals/env-core`, bundled into
+`@neon/env` and the `neon` CLI. It was published at `@neon/env/runtime` until 0.16.0; its only
+consumers were our own two CLIs. See `packages/env/CONTRIBUTING.md`.
 
 `paths` exists because three readers each grew their own answer to "where is the config
 directory" and all three disagreed: the CLI honoured `XDG_CONFIG_HOME` but not

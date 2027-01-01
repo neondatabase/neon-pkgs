@@ -25,6 +25,7 @@ import type { CredentialOutcome } from "@neon-internals/env-core/reuse-secrets";
 import chalk from "chalk";
 import type yargs from "yargs";
 import { isClaimableEnvTarget } from "../claimable/state.js";
+import { contextFileFlagPassed } from "../context.js";
 import { resolveDevEnv } from "../dev/env.js";
 import {
 	findConfigFunctionBySource,
@@ -39,7 +40,7 @@ import {
 } from "../env_file.js";
 import { log } from "../log.js";
 import type { CommonProps } from "../types.js";
-import { getCliName } from "../utils/cli_name.js";
+import { commandLine } from "../utils/cli_name.js";
 import { branchIdResolve } from "../utils/enrichers.js";
 import { bundleEntry } from "../utils/esbuild.js";
 import { envFlag } from "./config.js";
@@ -52,6 +53,7 @@ type DevProps = CommonProps & {
 	id?: string;
 	configDir?: string;
 	env?: string;
+	profile?: string;
 };
 
 export const command = "dev";
@@ -106,9 +108,9 @@ export const builder = (argv: yargs.Argv) =>
 				"process.env resolve. A variable already set in the shell wins. `--env <file>`",
 				"loads only that file instead. Functions inherit every loaded variable.",
 				"",
-				"`dev` reuses the branch credential behind the AI Gateway and object storage from",
-				"the file `env pull` writes, and never writes to it. With no such file it issues a",
-				"credential on every start, so run `env pull` once if you restart often.",
+				"`dev` reuses AI Gateway and Object Storage credentials from the --env file or,",
+				"by default, the file `env pull` writes. With no such file it reads the",
+				"branch's credentials, and creates one when none can be read.",
 			].join("\n"),
 		)
 		.strict();
@@ -122,14 +124,14 @@ export const builder = (argv: yargs.Argv) =>
  * - **The AI Gateway is asked for**, like `env pull` does, because nothing can detect it.
  *   Without this, a function that works deployed fails locally with no `NEON_AI_GATEWAY_*`,
  *   which is exactly the difference `dev` exists to eliminate.
- * - **The local dotenv file is layered in**, so the branch credential behind the gateway and
- *   object storage is *reused* rather than re-minted. `dev` writes no file of its own, so
- *   without a source of persisted secrets every start would mint a credential and leave the
- *   last one live — one orphan per restart. `neon-env run` already reads the file for this
- *   reason; `dev` was the one that didn't.
+ * - **The local dotenv file is layered in**, so a function gets the same credential from
+ *   `dev` as from the file, which need not be the branch's default.
  */
 export const devEnvContext = (
-	props: Pick<DevProps, "projectId" | "apiKey" | "apiHost" | "configDir"> & {
+	props: Pick<
+		DevProps,
+		"projectId" | "apiKey" | "apiHost" | "configDir" | "env"
+	> & {
 		contextFile?: string;
 	},
 	branchId: string | undefined,
@@ -140,14 +142,11 @@ export const devEnvContext = (
 		cwd,
 		...(props.contextFile ? { contextFile: props.contextFile } : {}),
 	};
-	const envFile = resolveEnvFilePath(location);
+	const envFile = resolveEnvFilePath(location, props.env);
 	return {
 		...location,
 		implyAiGateway: true,
-		env: {
-			...baseEnv,
-			...(existsSync(envFile) ? readEnvFile(envFile) : {}),
-		},
+		env: [...(existsSync(envFile) ? [readEnvFile(envFile)] : []), baseEnv],
 		...(props.projectId ? { projectId: props.projectId } : {}),
 		...(branchId ? { branchId } : {}),
 		...(props.apiKey ? { apiKey: props.apiKey } : {}),
@@ -162,37 +161,30 @@ export const devEnvContext = (
 	};
 };
 
-/**
- * Say when this run obtained credential secrets it did not already hold.
- *
- * `dev` writes no file. With platform defaults, each start re-reveals the same secrets until
- * `env pull` persists them. In a region with no defaults, each start mints another credential
- * and cannot revoke the last one. The note names the one action that stops either loop.
- */
+/** Say when this run uses secrets that differ from the ones in the env file. */
 export const reportDevCredential = (
 	credential: CredentialOutcome | undefined,
+	props: Partial<Pick<DevProps, "env" | "contextFile" | "profile">> = {},
 ) => {
-	if (!credential?.issued) return;
-	if (credential.revoked.length > 0) {
-		log.info(
-			"Wrote credential secrets — %s changed. Revoked the leftover it replaced (%s).",
-			credential.keys.join(", "),
-			credential.revoked.join(", "),
-		);
-		return;
-	}
+	if (!credential || credential.fresh.length === 0) return;
 	log.warning(
 		"Resolved credential secrets for this run (%s) without writing them to a file. " +
-			`Run \`${getCliName()} env pull\` once so restarts reuse them instead of ` +
-			"revealing or minting again.",
-		credential.keys.join(", "),
+			"Run `%s` to write them.",
+		credential.fresh.join(", "),
+		commandLine("env pull", [
+			["--file", props.env],
+			[
+				"--context-file",
+				contextFileFlagPassed() ? props.contextFile : undefined,
+			],
+			["--profile", props.profile],
+		]),
 	);
 };
 
 export const handler = async (props: DevProps): Promise<void> => {
-	// Captured before the dotenv files load. Credential reuse keeps reading only the file
-	// `env pull` writes: mixing in .env.local could pair a pulled AWS_ACCESS_KEY_ID with a
-	// stale secret. Port selection reads PORT from it too.
+	// Keep shell and file credentials separate so one source's key ID can't
+	// be paired with the other's secret. Port selection also uses the shell.
 	const shellEnv = captureShellEnv();
 	const envFiles = formatEnvFiles(
 		loadDevEnvFiles(props, process.cwd()),
@@ -299,7 +291,7 @@ const runSingleSource = async (
 	} = await resolveDevEnv(
 		devEnvContext(props, branchId, process.cwd(), shellEnv),
 	);
-	reportDevCredential(credential);
+	reportDevCredential(credential, props);
 
 	const match = await findConfigFunctionBySource(
 		process.cwd(),
@@ -374,7 +366,7 @@ const runFromConfig = async (
 	} = await resolveDevEnv(
 		devEnvContext(props, branchId, process.cwd(), shellEnv),
 	);
-	reportDevCredential(credential);
+	reportDevCredential(credential, props);
 
 	const units = await planFunctionsToUnits(
 		functions,

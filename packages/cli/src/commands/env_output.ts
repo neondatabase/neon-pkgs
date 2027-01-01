@@ -95,8 +95,10 @@ export const formatPulledEnv = (
 	/** The cwd, or the neon.ts directory when the files come from `envFiles`. */
 	relativeTo: string,
 	branch?: ResolvedBranchRef,
+	/** The command that writes Object Storage over the AWS_* variables this pull left alone. */
+	replaceAwsCommand = `${getCliName()} env pull -s object-storage`,
 ): string => {
-	const fresh = new Set(outcome.credential?.fresh ?? []);
+	const created = new Set(outcome.credential?.created ?? []);
 	const count = outcome.written.length;
 	const source = branch ? ` from ${pulledBranch(branch)}` : "";
 	const files = outcome.files;
@@ -119,7 +121,7 @@ export const formatPulledEnv = (
 			row(
 				group,
 				keys
-					.map((key) => (fresh.has(key) ? `${key}*` : key))
+					.map((key) => (created.has(key) ? `${key}*` : key))
 					.join(", "),
 			),
 		);
@@ -142,8 +144,8 @@ export const formatPulledEnv = (
 		lines.push(
 			row(
 				"Not pulled",
-				`Object Storage, to keep the AWS_* keys already in ${files.map(pathOf).join(", ")}. ` +
-					`Use \`${getCliName()} env pull -s object-storage\` to replace them.`,
+				`Object Storage, to keep the AWS_* variables already in ${files.map(pathOf).join(", ")}. ` +
+					`Use \`${replaceAwsCommand}\` to replace them.`,
 			),
 		);
 	}
@@ -157,18 +159,8 @@ export const formatPulledEnv = (
 			),
 		);
 	}
-	if (fresh.size > 0) {
-		lines.push("  * new credential value");
-	}
-	const credential = outcome.credential;
-	if (credential?.issued && credential.revoked.length > 0) {
-		lines.push(
-			`Revoked the credential it replaced (${credential.revoked.join(", ")}).`,
-		);
-	} else if (credential?.issued && credential.superseded.length > 0) {
-		lines.push(
-			`Left the credential it replaced live (${credential.superseded.join(", ")}): this pull can't tell which other variables still use it. Revoke it in the Neon Console if nothing does.`,
-		);
+	if (created.size > 0) {
+		lines.push("  * new credential, created by this pull");
 	}
 	return `${lines.join("\n")}\n`;
 };

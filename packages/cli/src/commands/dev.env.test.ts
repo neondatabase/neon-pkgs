@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { contextBranch, readContextFile } from "../context.js";
 import {
 	captureShellEnv,
 	devEnvContext,
@@ -168,7 +169,9 @@ describe("neon dev's dotenv loading", () => {
 		const shell = { ...process.env };
 
 		loadDevEnvFiles(ctx(), dir);
-		const { env } = devEnvContext(
+		const {
+			env: [env = {}],
+		} = devEnvContext(
 			{ apiKey: "k", apiHost: "https://api", projectId: "p", ...ctx() },
 			"br-1",
 			dir,
@@ -219,16 +222,18 @@ describe("neon dev's resolver context", () => {
 		expect(devEnvContext(props, "br-1", cwd).implyAiGateway).toBe(true);
 	});
 
-	it("layers the dotenv file over process.env, so one-time secrets survive a restart", () => {
+	it("puts the dotenv file before process.env, so its credentials win", () => {
 		writeFileSync(
 			join(cwd, ".env.local"),
-			"NEON_AI_GATEWAY_TOKEN=nt_live_credfake0001_secret\n",
+			"NEON_AI_GATEWAY_TOKEN=from-file\n",
 		);
 
-		const { env } = devEnvContext(props, "br-1", cwd);
+		const {
+			env: [file, shell],
+		} = devEnvContext(props, "br-1", cwd);
 
-		expect(env.NEON_AI_GATEWAY_TOKEN).toBe("nt_live_credfake0001_secret");
-		expect(env.PATH).toBe(process.env.PATH);
+		expect(file).toEqual({ NEON_AI_GATEWAY_TOKEN: "from-file" });
+		expect(shell?.PATH).toBe(process.env.PATH);
 	});
 
 	it("reads the same file `env pull` writes, preferring an existing .env", () => {
@@ -238,24 +243,24 @@ describe("neon dev's resolver context", () => {
 			"AWS_ACCESS_KEY_ID=cred-from-env-local\n",
 		);
 
-		expect(devEnvContext(props, "br-1", cwd).env.AWS_ACCESS_KEY_ID).toBe(
-			"cred-from-env",
-		);
+		expect(
+			devEnvContext(props, "br-1", cwd).env[0]?.AWS_ACCESS_KEY_ID,
+		).toBe("cred-from-env");
 	});
 
 	it("works in a directory with no dotenv file at all", () => {
-		const { env } = devEnvContext(props, "br-1", cwd);
+		const {
+			env: [env = {}],
+		} = devEnvContext(props, "br-1", cwd);
 		expect(env.NEON_AI_GATEWAY_TOKEN).toBeUndefined();
 	});
 
-	it("reports secrets it resolved, and names the one thing that stops it recurring", () => {
+	it("reports secrets it resolved, and names the command that writes them", () => {
 		const logged = captureStderr(() =>
 			reportDevCredential({
-				issued: true,
 				keys: ["NEON_AI_GATEWAY_TOKEN"],
 				fresh: ["NEON_AI_GATEWAY_TOKEN"],
-				revoked: [],
-				superseded: [],
+				created: [],
 			}),
 		);
 
@@ -264,36 +269,75 @@ describe("neon dev's resolver context", () => {
 		expect(logged).toContain("env pull");
 	});
 
+	it.each([
+		[".env.staging", ".env.staging"],
+		["team's staging.env", "'team'\\''s staging.env'"],
+	])("points the refresh command at --env %s even beside .env", (env, quoted) => {
+		writeFileSync(join(cwd, ".env"), "DEV_A=default\n");
+		writeFileSync(join(cwd, env), "DEV_A=staging\n");
+		const context = devEnvContext({ ...props, env }, "br-1", cwd);
+		expect(context.env[0]?.DEV_A).toBe("staging");
+		const logged = captureStderr(() =>
+			reportDevCredential(
+				{
+					keys: ["AWS_SECRET_ACCESS_KEY"],
+					fresh: ["AWS_SECRET_ACCESS_KEY"],
+					created: [],
+				},
+				{ env },
+			),
+		);
+		expect(logged).toContain(`env pull --file ${quoted}\``);
+	});
+
+	it("keeps the staging pin and profile when refreshing beside a main pin", () => {
+		const contextFile = "team staging.neon";
+		for (const [file, branch] of [
+			[".neon", "main"],
+			[contextFile, "staging"],
+		] as const) {
+			writeFileSync(
+				join(cwd, file),
+				JSON.stringify({ projectId: "test", branch }),
+			);
+		}
+		const argv = process.argv;
+		try {
+			process.argv = [...argv, "dev", "--context-file", contextFile];
+			const logged = captureStderr(() =>
+				reportDevCredential(
+					{
+						keys: ["AWS_SECRET_ACCESS_KEY"],
+						fresh: ["AWS_SECRET_ACCESS_KEY"],
+						created: [],
+					},
+					{ env: ".env.staging", contextFile, profile: "work" },
+				),
+			);
+			expect(logged).toContain(
+				"env pull --file .env.staging --context-file 'team staging.neon' --profile work`",
+			);
+			const pin =
+				logged.match(/--context-file '([^']+)'/)?.[1] ?? ".neon";
+			expect(contextBranch(readContextFile(join(cwd, pin)))).toBe(
+				"staging",
+			);
+		} finally {
+			process.argv = argv;
+		}
+	});
+
 	it("says nothing when the credential was reused", () => {
 		expect(
 			captureStderr(() =>
 				reportDevCredential({
-					issued: false,
 					keys: ["NEON_AI_GATEWAY_TOKEN"],
 					fresh: [],
-					revoked: [],
-					superseded: [],
+					created: [],
 				}),
 			),
 		).toBe("");
 		expect(captureStderr(() => reportDevCredential(undefined))).toBe("");
-	});
-
-	it("reports a revocation as a replacement, not as an orphan", () => {
-		const logged = captureStderr(() =>
-			reportDevCredential({
-				issued: true,
-				keys: ["NEON_AI_GATEWAY_TOKEN"],
-				fresh: ["NEON_AI_GATEWAY_TOKEN"],
-				revoked: ["cred-old-0001"],
-				superseded: [],
-			}),
-		);
-
-		expect(logged).toContain(
-			"Revoked the leftover it replaced (cred-old-0001)",
-		);
-		expect(logged).not.toContain("without writing them to a file");
 	});
 
 	it("omits the branch rather than passing undefined when none is resolved", () => {

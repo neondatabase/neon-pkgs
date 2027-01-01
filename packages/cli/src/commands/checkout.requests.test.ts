@@ -1,13 +1,22 @@
 import { fork } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import emocks from "emocks";
 import express, { type RequestHandler } from "express";
-import { afterEach, describe, expect, test } from "vitest";
+import prompts from "prompts";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { getApiClient } from "../api.js";
 import { clearAuthContext, setAuthContext } from "../auth_context.js";
+import { readEnvFile } from "../env_file.js";
 import { handler } from "./checkout.js";
 
 const dirs: string[] = [];
@@ -30,14 +39,14 @@ afterEach(async () => {
  */
 const startServer = async (
 	seen: string[],
-	before?: RequestHandler,
+	...before: RequestHandler[]
 ): Promise<string> => {
 	const app = express();
 	app.use((req, _res, next) => {
 		seen.push(`${req.method} ${req.path}`);
 		next();
 	});
-	if (before) app.use(before);
+	for (const handler of before) app.use(handler);
 	app.get("/projects/test/endpoints", (_req, res) => {
 		res.send({
 			endpoints: [
@@ -97,18 +106,23 @@ const startServer = async (
 	return `http://localhost:${(server.address() as AddressInfo).port}`;
 };
 
+const checkoutDir = () => {
+	const dir = mkdtempSync(join(tmpdir(), "neonctl-checkout-requests-"));
+	dirs.push(dir);
+	writeFileSync(
+		join(dir, ".neon"),
+		JSON.stringify({ projectId: "test", branch: "main" }),
+	);
+	return dir;
+};
+
 /** Checks out `test_branch` from a directory linked to project `test` with no org pinned. */
 const runCheckout = (
 	apiHost: string,
 	extra: string[] = [],
+	dir = checkoutDir(),
 ): Promise<{ code: number | null; stderr: string; dir: string }> => {
-	const dir = mkdtempSync(join(tmpdir(), "neonctl-checkout-requests-"));
-	dirs.push(dir);
 	const contextFile = join(dir, ".neon");
-	writeFileSync(
-		contextFile,
-		JSON.stringify({ projectId: "test", branch: "main" }),
-	);
 	return new Promise((resolve, reject) => {
 		const cp = fork(
 			join(process.cwd(), "./dist/index.js"),
@@ -139,7 +153,267 @@ const runCheckout = (
 	});
 };
 
+const branchPath = "/projects/test/branches/br-sunny-branch-123456";
+const withBucket: RequestHandler = (req, res, next) => {
+	if (req.path === `${branchPath}/buckets`) {
+		res.send({ buckets: [{ name: "uploads" }] });
+	} else if (req.path === `${branchPath}/storage`) {
+		res.send({
+			s3_endpoint: "https://br-sunny-branch-123456.storage.test",
+			region: "us-east-1",
+			force_path_style: true,
+		});
+	} else next();
+};
+
+const withBranch = (existing: boolean): RequestHandler => {
+	const parent = { id: "br-main-branch-123456", name: "main", default: true };
+	const branch = {
+		id: "br-sunny-branch-123456",
+		name: "test_branch",
+		parent_id: parent.id,
+	};
+	return (req, res, next) => {
+		if (req.path !== "/projects/test/branches") return next();
+		if (req.method === "POST") {
+			existing = true;
+			res.send({ branch, endpoints: [], operations: [] });
+		} else {
+			res.send({ branches: existing ? [parent, branch] : [parent] });
+		}
+	};
+};
+
 describe("checkout requests", () => {
+	test.each(
+		[true, false].flatMap((envPull) => [
+			{ envPull, existing: false, complete: true },
+			{ envPull, existing: false, complete: false },
+			{ envPull, existing: true, complete: true },
+		]),
+	)("uses --env only on creation (existing: $existing, pull: $envPull, complete pair: $complete)", async ({
+		envPull,
+		existing,
+		complete,
+	}) => {
+		const dir = checkoutDir();
+		const app = crypto.randomUUID();
+		const secret = crypto.randomUUID();
+		const fallback = crypto.randomUUID();
+		const readable = crypto.randomUUID();
+		writeFileSync(
+			join(dir, ".env.staging"),
+			`AWS_ACCESS_KEY_ID=${app}\n${complete ? `AWS_SECRET_ACCESS_KEY=${secret}\n` : ""}`,
+		);
+		writeFileSync(
+			join(dir, "neon.ts"),
+			`
+			import { writeFileSync } from "node:fs";
+			export default {
+				buckets: { uploads: {} },
+				experimental: { hooks: { checkout: { after({ env }) {
+					writeFileSync("hook", JSON.stringify(env.storage));
+				} } } },
+			};`,
+		);
+		const seen: string[] = [];
+		const path = `${branchPath}/credentials`;
+		const apiHost = await startServer(
+			seen,
+			withBranch(existing),
+			withBucket,
+			(req, res, next) => {
+				switch (req.path) {
+					case path:
+						return res.send({
+							credentials: [app, fallback].map((id) => ({
+								token_id: id,
+								token_id_short: id.slice(0, 12),
+								name:
+									id === app
+										? "app"
+										: "Default object storage credential",
+								scopes: ["storage:read", "storage:write"],
+								principal_type: "user",
+								created_at: "2026-01-01T00:00:00Z",
+							})),
+						});
+					case `${path}/${app}/reveal`:
+						return res
+							.status(409)
+							.send({ message: "secret unavailable" });
+					case `${path}/${fallback}/reveal`:
+						return res.send({
+							token_id: fallback,
+							api_token: crypto.randomUUID(),
+							s3_secret_access_key: readable,
+						});
+					default:
+						next();
+				}
+			},
+		);
+		const cwd = process.cwd();
+		const stdin = process.stdin.isTTY;
+		const stdout = process.stdout.isTTY;
+		const apiKey = crypto.randomUUID();
+		try {
+			process.chdir(dir);
+			vi.stubEnv("CI", "false");
+			vi.stubEnv("AWS_ACCESS_KEY_ID", undefined);
+			vi.stubEnv("AWS_SECRET_ACCESS_KEY", crypto.randomUUID());
+			if (!existing) {
+				process.stdin.isTTY = process.stdout.isTTY = true;
+				prompts.inject([true]);
+			}
+			await handler({
+				apiClient: getApiClient({ apiKey, apiHost }),
+				apiKey,
+				apiHost,
+				output: "table",
+				contextFile: join(dir, ".neon"),
+				projectId: "test",
+				id: "test_branch",
+				create: existing,
+				env: ".env.staging",
+				envPull,
+			});
+		} finally {
+			process.chdir(cwd);
+			process.stdin.isTTY = stdin;
+			process.stdout.isTTY = stdout;
+			vi.unstubAllEnvs();
+		}
+		const useFile = !existing && complete;
+		const accessKeyId = useFile ? app : fallback;
+		const secretAccessKey = useFile ? secret : readable;
+		expect(
+			JSON.parse(readFileSync(join(dir, "hook"), "utf8")),
+		).toMatchObject({ accessKeyId, secretAccessKey });
+		const target = join(dir, ".env.local");
+		if (envPull) {
+			expect(readEnvFile(target)).toMatchObject({
+				AWS_ACCESS_KEY_ID: accessKeyId,
+				AWS_SECRET_ACCESS_KEY: secretAccessKey,
+			});
+		} else {
+			expect(existsSync(target)).toBe(false);
+		}
+		expect(seen.includes("POST /projects/test/branches")).toBe(!existing);
+		expect(seen).not.toContain(`POST ${path}`);
+	});
+
+	test("--create runs both after hooks once with Postgres and issues nothing when the pull cannot write", async () => {
+		const seen: string[] = [];
+		const dir = checkoutDir();
+		writeFileSync(
+			join(dir, "neon.ts"),
+			`
+			import { appendFileSync } from "node:fs";
+			const record = name => ({ env }) => appendFileSync("hooks", JSON.stringify([
+				name, Boolean(env.postgres.databaseUrl), Boolean(env.storage), Boolean(env.aiGateway)
+			]) + "\\n");
+			export default {
+				buckets: { uploads: {} },
+				aiGateway: true,
+				envFiles: ["missing/.env"],
+				experimental: { hooks: {
+					create: { after: record("create") },
+					checkout: { after: record("checkout") },
+				} },
+			};`,
+		);
+		const apiHost = await startServer(seen, withBucket, withBranch(false));
+
+		const result = await runCheckout(apiHost, ["--create"], dir);
+
+		expect(result.code, result.stderr).toBe(0);
+		expect(result.stderr).toContain("missing/.env");
+		expect(result.stderr).toContain(
+			"The after hook runs without Object Storage variables",
+		);
+		expect(result.stderr).toContain(
+			"The after hook runs without AI Gateway variables",
+		);
+		expect(
+			readFileSync(join(dir, "hooks"), "utf8").trim().split("\n").sort(),
+		).toEqual([
+			'["checkout",true,false,false]',
+			'["create",true,false,false]',
+		]);
+		expect(seen).not.toContain(`POST ${branchPath}/credentials`);
+	});
+
+	test("checkout.after receives an independently rotated gateway token with separate defaults", async () => {
+		const seen: string[] = [];
+		const dir = checkoutDir();
+		writeFileSync(
+			join(dir, "neon.ts"),
+			`
+			import { writeFileSync } from "node:fs";
+			export default {
+				buckets: { uploads: {} },
+				aiGateway: true,
+				experimental: { hooks: { checkout: { after({ env }) {
+					writeFileSync("gateway", env.aiGateway.apiKey);
+				} } } },
+			};`,
+		);
+		const path = `${branchPath}/credentials`;
+		const storage = crypto.randomUUID();
+		let gateway: string;
+		const apiHost = await startServer(
+			seen,
+			withBucket,
+			(req, res, next) => {
+				switch (req.path) {
+					case path:
+						return res.send({
+							credentials: ["storage", "gateway"].map((id) => ({
+								token_id: id,
+								token_id_short: id,
+								name:
+									id === "storage"
+										? "Default object storage credential"
+										: "Default AI gateway credential",
+								scopes:
+									id === "storage"
+										? ["storage:read", "storage:write"]
+										: ["ai_gateway:invoke"],
+								principal_type: "user",
+								created_at: "2026-01-01T00:00:00Z",
+							})),
+						});
+					case `${path}/storage/reveal`:
+						return res.send({
+							token_id: "storage",
+							api_token: "unused",
+							s3_secret_access_key: storage,
+						});
+					case `${path}/gateway/reveal`:
+						return res.send({
+							token_id: "gateway",
+							api_token: gateway,
+							s3_secret_access_key: "unused",
+						});
+					default:
+						next();
+				}
+			},
+		);
+
+		for (let i = 0; i < 2; i++) {
+			gateway = ["nt", "live", "gateway", crypto.randomUUID()].join("_");
+			const result = await runCheckout(apiHost, [], dir);
+			expect(result.code, result.stderr).toBe(0);
+			const file = readEnvFile(join(dir, ".env.local"));
+			expect(file.AWS_SECRET_ACCESS_KEY).toBe(storage);
+			expect(file.NEON_AI_GATEWAY_TOKEN).toBe(gateway);
+			expect(readFileSync(join(dir, "gateway"), "utf8")).toBe(gateway);
+		}
+		expect(seen).not.toContain(`POST ${path}`);
+	});
+
 	test("reads the project while it lists branches", async () => {
 		const seen: string[] = [];
 		let projectReadDuringListing = false;

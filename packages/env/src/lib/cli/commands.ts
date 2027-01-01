@@ -223,7 +223,7 @@ async function loadConfigAndFetchEnv(
 	const { vars } = await fetchEnvReusingSecrets(config, {
 		projectId: resolved.projectId,
 		branch: resolved.branch,
-		env: { ...process.env, ...fileEnv },
+		env: [fileEnv, process.env],
 		...(ctx.api ? { api: ctx.api } : {}),
 		...(apiKey ? { apiKey } : {}),
 	});

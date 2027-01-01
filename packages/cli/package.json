@@ -106,6 +106,7 @@
 	},
 	"devDependencies": {
 		"@apidevtools/swagger-parser": "12.1.0",
+		"@aws-sdk/client-s3": "3.1169.0",
 		"@neon-internals/cli-core": "workspace:*",
 		"@neon-internals/dev-runtime": "workspace:*",
 		"@neon-internals/env-core": "workspace:*",

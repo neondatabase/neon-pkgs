@@ -5,6 +5,7 @@ import { log } from "../log.js";
 import type { BranchScopeProps } from "../types.js";
 import { getCliName } from "../utils/cli_name.js";
 import { branchIdFromProps, fillSingleProject } from "../utils/enrichers.js";
+import { realtimePoll } from "../utils/realtime_poll.js";
 import {
 	builder as subscribeBuilder,
 	handler as subscribeHandler,
@@ -19,10 +20,8 @@ export type RealtimeRotateSecretProps = BranchScopeProps & {
 	wait: boolean;
 };
 
-const POLL_INTERVAL_MS =
-	Number(process.env.NEON_REALTIME_POLL_INTERVAL_MS) || 1_000;
-const POLL_TIMEOUT_MS =
-	Number(process.env.NEON_REALTIME_POLL_TIMEOUT_MS) || 60_000;
+const { intervalMs: POLL_INTERVAL_MS, timeoutMs: POLL_TIMEOUT_MS } =
+	realtimePoll();
 
 /** Enable Realtime or update its allowed origins, waiting until the branch applies it. */
 export const enable = async (props: RealtimeEnableProps): Promise<void> => {

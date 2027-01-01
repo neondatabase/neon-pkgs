@@ -1,4 +1,5 @@
 import {
+	authoredAiGateway,
 	authoredBuckets,
 	type Config,
 	createNeonApiFromOptions,
@@ -30,6 +31,7 @@ import {
 	ENV_PULL_SERVICES,
 	type EnvPullKey,
 	envKeysForSelection,
+	ownedEnvServiceKeys,
 	serviceForEnvKey,
 	servicesForEnvKeys,
 } from "../env_services.js";
@@ -41,6 +43,7 @@ import {
 	formatInstallCommand,
 	resolvePackageManager,
 } from "../utils/package_manager.js";
+import { realtimePoll } from "../utils/realtime_poll.js";
 import { StagingOnlyError } from "../utils/staging.js";
 
 export type DevEnvContext = {
@@ -55,14 +58,10 @@ export type DevEnvContext = {
 	/** Injected NeonApi adapter (tests). Production builds it from `apiKey`. */
 	api?: NeonApi;
 	/**
-	 * Env source layered under `process.env` when resolving the branch env. Lets callers
-	 * supply already-persisted values (e.g. the existing `.env` for `env pull`) so credential
-	 * secrets — Neon Auth keys and the platform default (or minted fallback) `api_token` /
-	 * `s3_secret_access_key` — are **reused** rather than re-revealed or re-minted on every
-	 * run. See {@link fetchEnvReusingSecrets}, which verifies them against the branch before
-	 * keeping them.
+	 * Env sources for the credentials to keep and for values the API can't report, first one
+	 * first, such as the existing `.env` for `env pull`. See {@link fetchEnvReusingSecrets}.
 	 */
-	env?: NodeJS.ProcessEnv;
+	env?: NodeJS.ProcessEnv | readonly NodeJS.ProcessEnv[];
 	/**
 	 * Resolve env for exactly these services, ignoring any `neon.ts`. This is
 	 * `env pull --service`: an explicit selection is the user overriding the policy, so the
@@ -97,6 +96,14 @@ export type DevEnvContext = {
 	 * the selection.
 	 */
 	optionalServices?: readonly NeonService[];
+	/**
+	 * Variables the caller's file already has. When neon.ts omits the service of one and the
+	 * branch still has it, the variable is resolved too, so the caller does not prune it. A
+	 * service that neon.ts sets to `false` is left out.
+	 */
+	keysInUse?: readonly EnvPullKey[];
+	/** The values the caller's files have for `NEON_DATA_API_URL`. */
+	savedDataApiUrls?: readonly string[];
 	/** Env pull needs function slugs even when their runtime secrets are unset. */
 	omitUnsetFunctionEnv?: boolean;
 	/**
@@ -176,6 +183,22 @@ export type ResolvedNeonEnvVars = ReusedBranchEnv & {
 	 * bucket list's error response when it was read as "no buckets".
 	 */
 	noBuckets?: { failed?: PulledBranchConfig["bucketsUnavailable"] };
+	/** What was resolved only because a file has it; see {@link DevEnvContext.keysInUse}. */
+	omitted?: OmittedInUse;
+};
+
+export type BranchDataApi = {
+	/** By database name. */
+	urls: ReadonlyMap<string, string>;
+	/** `neondb` or the only database, which is the one `fetchEnv` reads. */
+	defaultDatabase: string | undefined;
+};
+
+export type OmittedInUse = {
+	/** Belong only in the files that have them already, since they can be secrets. */
+	keys: readonly string[];
+	/** Set when neon.ts omits the Data API. Each file can use another database's. */
+	dataApi: BranchDataApi | undefined;
 };
 
 const CLAIMABLE_UNSUPPORTED_SERVICES: ReadonlySet<NeonService> = new Set([
@@ -192,11 +215,9 @@ const CLAIMABLE_RESOLVE_ORDER = [
 ] as const;
 
 const emptyClaimableCredential = (): CredentialOutcome => ({
-	issued: false,
 	keys: [],
 	fresh: [],
-	revoked: [],
-	superseded: [],
+	created: [],
 });
 
 const isClaimableUnsupportedService = (service: NeonService): boolean =>
@@ -279,6 +300,8 @@ const resolveClaimableServicesSequentially = async (
 	const skipped = parts.flatMap((part) => part.skipped ?? []);
 	return {
 		vars,
+		unreportedAuth: parts.find((part) => part.unreportedAuth)
+			?.unreportedAuth,
 		credential: emptyClaimableCredential(),
 		...(skipped.length > 0 ? { skipped } : {}),
 	};
@@ -362,11 +385,21 @@ const resolveClaimablePolicyEnv = async (
 	if (missing.length > 0) {
 		throwPolicyMissingOnBranch(missing.join(", "), branchId);
 	}
-	return await resolveClaimableServicesSequentially(
-		ctx,
-		["postgres", ...declared],
-		[],
+	const omitted = await omittedServicesInUse(
+		config,
+		{
+			...ctx,
+			keysInUse: dropClaimableUnsupported([], ctx.keysInUse ?? [])
+				.envKeys,
+		},
+		{ projectId, branchId },
 	);
+	const resolved = await resolveClaimableServicesSequentially(
+		{ ...ctx, optionalServices: omitted.enabled },
+		["postgres", ...declared],
+		omitted.keys,
+	);
+	return { ...resolved, omitted };
 };
 
 const resolveClaimableNeonEnvVars = async (
@@ -421,7 +454,7 @@ const resolveClaimableNeonEnvVars = async (
  *      `neonctl deploy`, or with {@link DevEnvContext.skipUndeployed} resolve the rest.
  *      Function and trigger declarations are excluded from that check: local env does
  *      not depend on whether either is deployed. Otherwise `fetchEnv` evaluates the
- *      policy.
+ *      policy, plus the {@link DevEnvContext.keysInUse} whose service it omits.
  *   2. no `neon.ts`, but a project + branch are known -> `pullConfig` reads the
  *      branch's live state (Auth / Data API / Realtime enablement plus any object-storage
  *      buckets) into a config, then `fetchEnv` resolves what is actually enabled —
@@ -463,26 +496,49 @@ export const resolveNeonEnvVars = async (
 					"--project-id / --branch.",
 			);
 		}
-		const undeployed = await undeployedResources(
-			withoutEnvIndependentResources(config),
-			ctx,
-		);
-		if (undeployed.length === 0) return await fetchAndProject(config, ctx);
+		const [undeployed, omitted] = await Promise.all([
+			undeployedResources(withoutEnvIndependentResources(config), ctx),
+			omittedServicesInUse(config, ctx, {
+				projectId: ctx.projectId,
+				branchId: ctx.branchId,
+			}),
+		]);
+		const withOmitted = (
+			resolved: ResolvedNeonEnvVars,
+		): ResolvedNeonEnvVars => ({
+			...resolved,
+			omitted,
+			...(omitted.skipped.length > 0 ? { skipped: omitted.skipped } : {}),
+		});
+		if (undeployed.length === 0) {
+			const resolved = await fetchAndProject(
+				withServices(config, omitted.enabled),
+				ctx,
+				{
+					omitKeys: ownedEnvServiceKeys(omitted.enabled).filter(
+						(key) => !omitted.keys.some((used) => used === key),
+					),
+					realtimeOptional: omitted.enabled.includes("realtime"),
+				},
+			);
+			return withOmitted(resolved);
+		}
 		if (!ctx.skipUndeployed) {
 			throwPolicyMissingOnBranch(undeployed.join(", "), ctx.branchId);
 		}
 		// Functions are always selected because the full policy pull always writes the
 		// function host suffix, and the caller prunes what this resolve does not return.
 		const resolved = await resolveSelectedServices(
-			ctx,
+			// Any of them can be turned off since it was read.
+			{ ...ctx, optionalServices: omitted.enabled },
 			[
 				"postgres",
 				"functions",
 				...deployedDeclaredServices(config, undeployed),
 			],
-			[],
+			omitted.keys,
 		);
-		return { ...resolved, undeployed };
+		return { ...withOmitted(resolved), undeployed };
 	}
 
 	if (ctx.projectId && ctx.branchId) {
@@ -514,11 +570,6 @@ export const resolveNeonEnvVars = async (
 						projectId: ctx.projectId,
 						branchId: ctx.branchId,
 						resolvedBranch,
-						// Storage keys this pull leaves unrefreshed may name the credential a
-						// refreshed gateway token replaces.
-						revokeSuperseded:
-							ctx.secretServices === undefined ||
-							config.preview?.buckets !== undefined,
 					})
 				: await fetchAndProject(config, ctx, { resolvedBranch });
 		return {
@@ -540,6 +591,84 @@ export const resolveNeonEnvVars = async (
 	);
 };
 
+/** The services a pull can read back or, for the AI Gateway, that every branch has. */
+type OmittableService = "auth" | "realtime" | "ai-gateway";
+
+/** Reads one service at a time, because Claimable Neon does not complete concurrent reads. */
+const omittedServicesInUse = async (
+	config: Config,
+	ctx: DevEnvContext,
+	branch: { projectId: string; branchId: string },
+): Promise<{
+	enabled: OmittableService[];
+	keys: EnvPullKey[];
+	dataApi: BranchDataApi | undefined;
+	skipped: NeonService[];
+}> => {
+	const keysInUse = ctx.keysInUse ?? [];
+	const inUse = servicesForEnvKeys(keysInUse);
+	const enabled: OmittableService[] = [];
+	const skipped: NeonService[] = [];
+	const { projectId, branchId } = branch;
+	const omitted = (service: NeonService, declared: unknown): boolean =>
+		declared === undefined && inUse.includes(service);
+
+	if (
+		omitted("auth", config.auth) &&
+		(await apiFor(ctx).getNeonAuth(projectId, branchId)) !== null
+	) {
+		enabled.push("auth");
+	}
+	const dataApi = omitted("data-api", config.dataApi)
+		? await readDataApis(
+				apiFor(ctx),
+				projectId,
+				branchId,
+				ctx.savedDataApiUrls ?? [],
+			)
+		: undefined;
+	if (omitted("realtime", config.preview?.realtime)) {
+		const realtime = await absentWhenUnavailable(
+			() => readRealtime(apiFor(ctx), projectId, branchId),
+			{ enabled: false, pending: false },
+		);
+		if (realtime.enabled || realtime.pending) enabled.push("realtime");
+	}
+	if (omitted("ai-gateway", authoredAiGateway(config))) {
+		const unreachable = await credentialsUnreachable(ctx, branch);
+		if (unreachable === null) {
+			enabled.push("ai-gateway");
+		} else {
+			warnGatewayUnreachable(unreachable);
+			skipped.push("ai-gateway");
+		}
+	}
+	return {
+		enabled,
+		keys: keysInUse.filter((key) =>
+			enabled.some((service) => service === serviceForEnvKey(key)),
+		),
+		dataApi,
+		skipped,
+	};
+};
+
+const withServices = (
+	config: Config,
+	services: readonly OmittableService[],
+): Config => {
+	const preview = {
+		...config.preview,
+		...(services.includes("realtime") ? { realtime: true } : {}),
+		...(services.includes("ai-gateway") ? { aiGateway: true } : {}),
+	};
+	return {
+		...config,
+		...(services.includes("auth") ? { auth: true } : {}),
+		...(Object.keys(preview).length > 0 ? { preview } : {}),
+	};
+};
+
 /** Drop the read-back object storage when `keep` does not name it. */
 const withholdSecretServices = (
 	config: Config,
@@ -555,12 +684,6 @@ const withholdSecretServices = (
 	const { buckets: _, ...preview } = config.preview;
 	return { config: { ...config, preview }, withheld: ["object-storage"] };
 };
-
-/** The same config with the AI Gateway enabled, leaving any other `preview` entries intact. */
-const withAiGateway = (config: Config): Config => ({
-	...config,
-	preview: { ...config.preview, aiGateway: true },
-});
 
 /**
  * Tier-2 resolution with the AI Gateway added on top of the branch's read-back state.
@@ -592,31 +715,19 @@ const resolveWithImpliedGateway = async (
 		projectId: string;
 		branchId: string;
 		resolvedBranch: NeonBranchSnapshot;
-		revokeSuperseded?: boolean;
 	},
 ): Promise<ResolvedNeonEnvVars> => {
 	const unreachable = await credentialsUnreachable(ctx, branch);
 	if (unreachable === null) {
-		return await fetchAndProject(withAiGateway(config), ctx, {
-			resolvedBranch: branch.resolvedBranch,
-			...(branch.revokeSuperseded === false
-				? { revokeSuperseded: false }
-				: {}),
-		});
+		return await fetchAndProject(
+			withServices(config, ["ai-gateway"]),
+			ctx,
+			{
+				resolvedBranch: branch.resolvedBranch,
+			},
+		);
 	}
-	// Deliberately does not assert that the project lacks the gateway: a read can also fail
-	// for a reason that has nothing to do with the feature, and this is not the place to
-	// guess which. Name both, and the command that answers it.
-	log.warning(
-		"Could not reach the AI Gateway's credentials, so %s were not resolved. Everything " +
-			"else was. Either this project does not have the AI Gateway, or the call failed — " +
-			`\`${getCliName()} env pull -s ai-gateway\` will say which.\nDetails: %s`,
-		[
-			NEON_ENV_VAR_KEYS.aiGateway.apiKey,
-			NEON_ENV_VAR_KEYS.aiGateway.baseUrl,
-		].join(" and "),
-		unreachable,
-	);
+	warnGatewayUnreachable(unreachable);
 	const pulled = await fetchAndProject(config, ctx, {
 		resolvedBranch: branch.resolvedBranch,
 	});
@@ -625,6 +736,18 @@ const resolveWithImpliedGateway = async (
 		skipped: [...(pulled.skipped ?? []), "ai-gateway"],
 	};
 };
+
+const warnGatewayUnreachable = (reason: string): void =>
+	log.warning(
+		"Could not reach the AI Gateway's credentials, so %s were not resolved. Everything " +
+			"else was. Either this project does not have the AI Gateway, or the call failed — " +
+			`\`${getCliName()} env pull -s ai-gateway\` will say which.\nDetails: %s`,
+		[
+			NEON_ENV_VAR_KEYS.aiGateway.apiKey,
+			NEON_ENV_VAR_KEYS.aiGateway.baseUrl,
+		].join(" and "),
+		reason,
+	);
 
 /**
  * Why the branch's credentials could not be read, or `null` when they could. A plain read: it
@@ -747,12 +870,9 @@ const resolveSelectedServices = async (
 		},
 		{ directServices, envKeys, optional },
 	);
-	// A selection resolves part of the branch, so it must not revoke: the credential its
-	// persisted secrets name may also back a service it is not resolving. See
-	// `fetchEnvReusingSecrets`'s `revokeSuperseded`.
 	const resolved = await fetchAndProject(config, ctx, {
+		realtimeOptional: optional.includes("realtime"),
 		keys: selectedKeys,
-		revokeSuperseded: false,
 	});
 	return skipped.length > 0 ? { ...resolved, skipped } : resolved;
 };
@@ -806,6 +926,43 @@ const readDataApiEnabled = async (
 		database.name,
 	);
 	return dataApi !== null;
+};
+
+/** The database in a Data API URL, which ends in `/<database>/rest/v1`. */
+export const dataApiDatabase = (url: string): string | undefined => {
+	if (!URL.canParse(url)) return undefined;
+	const name = /([^/]+)\/rest\/v1\/?$/.exec(new URL(url).pathname)?.[1];
+	try {
+		return name && decodeURIComponent(name);
+	} catch {
+		// A value with broken escapes names no database.
+		return undefined;
+	}
+};
+
+/** Reads only the databases in use, so that a failure of another one can't fail the pull. */
+const readDataApis = async (
+	api: NeonApi,
+	projectId: string,
+	branchId: string,
+	saved: readonly string[],
+): Promise<BranchDataApi> => {
+	const names = (await api.listBranchDatabases(projectId, branchId)).map(
+		({ name }) => name,
+	);
+	const defaultDatabase =
+		names.find((name) => name === NEON_DEFAULT_DATABASE) ??
+		(names.length === 1 ? names[0] : undefined);
+	const inUse = saved.map((url) =>
+		url === "" ? defaultDatabase : dataApiDatabase(url),
+	);
+	const urls = new Map<string, string>();
+	for (const name of names) {
+		if (!inUse.includes(name)) continue;
+		const dataApi = await api.getNeonDataApi(projectId, branchId, name);
+		if (dataApi) urls.set(name, dataApi.url);
+	}
+	return { urls, defaultDatabase };
 };
 
 const readAiGatewayAvailable = async (
@@ -1121,7 +1278,8 @@ const fetchAndProject = async (
 	ctx: DevEnvContext,
 	opts: {
 		keys?: readonly string[];
-		revokeSuperseded?: boolean;
+		omitKeys?: readonly string[];
+		realtimeOptional?: boolean;
 		resolvedBranch?: NeonBranchSnapshot;
 	} = {},
 ): Promise<ResolvedNeonEnvVars> => {
@@ -1133,13 +1291,22 @@ const fetchAndProject = async (
 		...(ctx.roleName ? { roleName: ctx.roleName } : {}),
 		...(ctx.databaseName ? { databaseName: ctx.databaseName } : {}),
 		...(opts.keys ? { keys: opts.keys } : {}),
-		...(opts.revokeSuperseded === false ? { revokeSuperseded: false } : {}),
+		...(opts.omitKeys ? { omitKeys: opts.omitKeys } : {}),
 		...(opts.resolvedBranch ? { resolvedBranch: opts.resolvedBranch } : {}),
 		// Deployed functions get NEON_FUNCTION_HOST_SUFFIX whether or not neon.ts declares
 		// any, so local env carries it too.
 		functionHostSuffix: "always",
+		// Only a pull says what its file has, and `dev` would start without any env instead.
+		...(ctx.keysInUse
+			? {
+					realtime: {
+						timeoutMs: realtimePoll().timeoutMs,
+						optional: opts.realtimeOptional === true,
+					},
+				}
+			: {}),
 	});
-	return { vars: result.vars, credential: result.credential };
+	return result;
 };
 
 /**

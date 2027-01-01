@@ -14,7 +14,6 @@ import {
 	defineConfig,
 	type HookBranch,
 	isPlatformError,
-	type LoadedConfig,
 	missingFunctionEnv,
 	packagesToStage,
 	previewGaWarningForConfig,
@@ -80,7 +79,7 @@ import {
 	readContextFile,
 } from "../context.js";
 import { canPrompt, isCi, isInteractiveTerminal } from "../env.js";
-import { loadEnvFileIntoProcess } from "../env_file.js";
+import { loadEnvFileWithSources } from "../env_file.js";
 import { envServiceKeys } from "../env_services.js";
 import { DetailedError } from "../errors.js";
 import {
@@ -1722,24 +1721,26 @@ const liveConfigView = async (opts: {
 	return { live, view: toNeonConfigView(resolved, live.preview) };
 };
 
-const loadEnvFileIfGiven = (env?: string): void => {
+const loadEnvFileIfGiven = (env?: string) => {
 	// Function env reads process.env when neon.ts is evaluated.
-	if (!env) return;
-	const applied = loadEnvFileIntoProcess(env);
+	if (!env) return [process.env];
+	const { applied, sources } = loadEnvFileWithSources(env);
 	log.debug(
 		"Loaded %d var(s) from %s into the environment: %s",
 		applied.length,
 		env,
 		applied.join(", "),
 	);
+	return sources;
 };
 
-const loadConfig = async (props: ConfigProps): Promise<LoadedConfig> => {
-	loadEnvFileIfGiven(props.env);
-	return await loadProjectConfig({
+const loadConfig = async (props: ConfigProps) => {
+	const envSources = loadEnvFileIfGiven(props.env);
+	const loaded = await loadProjectConfig({
 		contextFile: props.contextFile,
 		...(props.config ? { path: props.config } : {}),
 	});
+	return { ...loaded, envSources };
 };
 
 export const status = async (props: ConfigProps): Promise<void> => {
@@ -2037,7 +2038,7 @@ const warnDeprecatedPreviewOnCreate = async (
 };
 
 export const applyCmd = async (props: ConfigProps): Promise<void> => {
-	const { config, resolvedPath } = await loadConfig(props);
+	const { config, resolvedPath, envSources } = await loadConfig(props);
 	const branch = await resolveBranchRef(props);
 	announceTargetBranch(props, branch, "Applying to branch");
 	warnDeprecatedPreview(config, warningTargetFromResolved(branch));
@@ -2136,22 +2137,28 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 	// the same bundled convenience as `link` / `checkout`, so the branch is immediately
 	// usable for local dev. `--no-env-pull` opts out; a pull failure degrades to a warning
 	// (the apply already succeeded). See autoPullEnvAfterPin.
-	await autoPullEnvAfterPin(
+	const pulled = await autoPullEnvAfterPin(
 		{ ...props, envPull: props.envPull !== false },
 		branch,
+		envSources,
 	);
 
 	// `deploy.after` (Preview): runs once the apply has succeeded. Env is resolved in-memory
 	// here regardless of `--no-env-pull`, so a migration hook always has a connection string.
 	// A hook failure degrades to a warning — the apply already succeeded.
 	if (hooks?.deploy?.after) {
-		const env = await resolveHookEnv(config, {
-			projectId: props.projectId,
-			branch: branchId,
-			...(props.apiKey ? { apiKey: props.apiKey } : {}),
-			...(props.apiHost ? { apiHost: props.apiHost } : {}),
-			...(props.runtimeApi ? { api: props.runtimeApi } : {}),
-		});
+		const env = await resolveHookEnv(
+			config,
+			{
+				projectId: props.projectId,
+				branch: branchId,
+				...(props.apiKey ? { apiKey: props.apiKey } : {}),
+				...(props.apiHost ? { apiHost: props.apiHost } : {}),
+				...(props.runtimeApi ? { api: props.runtimeApi } : {}),
+			},
+			pulled,
+			envSources,
+		);
 		if (env) {
 			await runDeployAfterHook({
 				hooks,
@@ -2568,8 +2575,12 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 	/** Global `--color` flag; `false` forces the plain-text diff. */
 	color?: boolean;
 	env?: string;
-}): Promise<{ branchId: string; policyFailure?: string } | null> => {
-	loadEnvFileIfGiven(props.env);
+}): Promise<{
+	branchId: string;
+	policyFailure?: string;
+	fileEnv?: NodeJS.ProcessEnv;
+} | null> => {
+	const fileEnv = props.env ? loadEnvFileIfGiven(props.env)[0] : undefined;
 	let config: Config;
 	let configPath: string;
 	try {
@@ -2643,7 +2654,7 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 			...(props.apiHost ? { apiHost: props.apiHost } : {}),
 			...(props.runtimeApi ? { runtimeApi: props.runtimeApi } : {}),
 		});
-		return { branchId };
+		return { branchId, ...(fileEnv && { fileEnv }) };
 	} catch (err) {
 		// The branch exists but its policy didn't fully apply. Hand the id back so checkout
 		// pins it and reports the failure with the remediation, rather than aborting with an
@@ -2663,7 +2674,11 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 				...(props.apiHost ? { apiHost: props.apiHost } : {}),
 				...(props.runtimeApi ? { runtimeApi: props.runtimeApi } : {}),
 			});
-			return { branchId: err.branchId, policyFailure: err.reason };
+			return {
+				branchId: err.branchId,
+				policyFailure: err.reason,
+				...(fileEnv && { fileEnv }),
+			};
 		}
 		throw err;
 	}

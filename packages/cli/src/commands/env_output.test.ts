@@ -7,7 +7,7 @@ import { displayPath, formatPulledEnv } from "./env_output.js";
 const cwd = "/work/my-app";
 
 describe("formatPulledEnv", () => {
-	test("groups keys by service in canonical order and marks only freshly issued values", () => {
+	test("groups keys by service in canonical order and marks only the values of a new credential", () => {
 		const out = formatPulledEnv(
 			{
 				status: "written",
@@ -29,11 +29,9 @@ describe("formatPulledEnv", () => {
 					},
 				],
 				credential: {
-					issued: true,
 					keys: ["AWS_ACCESS_KEY_ID", "NEON_AI_GATEWAY_TOKEN"],
-					fresh: ["NEON_AI_GATEWAY_TOKEN"],
-					revoked: ["neon-env-old"],
-					superseded: [],
+					fresh: ["AWS_ACCESS_KEY_ID", "NEON_AI_GATEWAY_TOKEN"],
+					created: ["NEON_AI_GATEWAY_TOKEN"],
 				},
 			},
 			cwd,
@@ -47,8 +45,7 @@ describe("formatPulledEnv", () => {
 				"  Object Storage  AWS_ACCESS_KEY_ID, AWS_REGION",
 				"  AI Gateway      NEON_AI_GATEWAY_TOKEN*, NEON_AI_GATEWAY_BASE_URL",
 				"  Removed         NEON_AUTH_BASE_URL, NEON_AUTH_JWKS_URL (not produced by this pull)",
-				"  * new credential value",
-				"Revoked the credential it replaced (neon-env-old).",
+				"  * new credential, created by this pull",
 				"",
 			].join("\n"),
 		);

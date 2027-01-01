@@ -12,10 +12,14 @@ import { runHook } from "@neon/config-runtime";
 import {
 	type FetchEnvKeysOptions,
 	fetchEnvKeys,
+	NEON_ENV_VAR_KEYS,
 	type ResolvedNeonEnv,
 } from "@neon-internals/env-core/env";
+import { savedSecrets } from "@neon-internals/env-core/reuse-secrets";
 
 import type { NeonApiClient } from "../api.js";
+import type { AutoPullResult } from "../commands/env.js";
+import { readEnvFile } from "../env_file.js";
 import { log } from "../log.js";
 import { loadProjectConfig } from "../project.js";
 
@@ -220,8 +224,12 @@ const runAfter = async (
 /**
  * Fetch the branch's resolved Neon env (DATABASE_URL, …) for an `after` hook, shaped into
  * {@link HookEnv}. Resolved in-memory regardless of `--env-pull`, so a migration hook always
- * has a connection string even when no `.env` is written. Returns `undefined` on failure so
- * the caller can skip the hook with a warning rather than crash.
+ * has a connection string even when no `.env` is written. Without readable Object Storage or
+ * AI Gateway credentials, the hook runs without those variables. Returns `undefined` on any
+ * other failure so the caller can skip the hook with a warning rather than crash.
+ *
+ * `pulled` is the env pull that ran before. The hook gets the credentials in the file it
+ * wrote, else those in the --env file or the original shell. After a failed pull none is created.
  *
  * `config` is the same policy the checkout/deploy is already working from — it decides
  * which namespaces `fetchEnvKeys` resolves (an empty/default `Config` would resolve
@@ -230,9 +238,40 @@ const runAfter = async (
 export const resolveHookEnv = async (
 	config: Config,
 	options: FetchEnvKeysOptions,
+	pulled: AutoPullResult,
+	envSources: readonly NodeJS.ProcessEnv[],
 ): Promise<HookEnv | undefined> => {
+	const written = pulled.status === "written" ? pulled.files[0] : undefined;
 	try {
-		const resolved = await fetchEnvKeys(config, options, null);
+		const resolved = await fetchEnvKeys(
+			config,
+			{
+				...options,
+				saved: written
+					? [savedSecrets(readEnvFile(written.file))]
+					: envSources.map(savedSecrets),
+				createCredentials: pulled.status !== "failed",
+				onCredentialError: (service, error) => {
+					log.warning(
+						"The after hook runs without %s variables: %s",
+						service === "storage" ? "Object Storage" : "AI Gateway",
+						error instanceof Error ? error.message : String(error),
+					);
+					// A hook inherits this process's env, which can hold another branch's. The
+					// region names no branch, and the hook's other AWS clients may read it.
+					const { region: _region, ...storage } =
+						NEON_ENV_VAR_KEYS.storage;
+					const keys = {
+						storage,
+						aiGateway: NEON_ENV_VAR_KEYS.aiGateway,
+					}[service];
+					for (const key of Object.values(keys)) {
+						delete process.env[key];
+					}
+				},
+			},
+			null,
+		);
 		return shapeHookEnv(resolved);
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);

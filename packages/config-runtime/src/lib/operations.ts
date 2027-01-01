@@ -166,8 +166,10 @@ export interface CreateBranchOptions {
 	projectId: string;
 	/** Name of the branch to create. **Required.** Must not already exist on the project. */
 	branchName: string;
-	/** Neon API key. Falls back to `NEON_API_KEY` / neonctl credentials. Ignored when `api` is set. */
+	/** Neon API key. Ignored when `api` is set. */
 	apiKey?: string;
+	/** Neon API base URL. Ignored when `api` is set. */
+	apiHost?: string;
 	/** Inject a custom NeonApi adapter (primarily for tests). */
 	api?: NeonApi;
 	/** Inject to deploy without this package loading esbuild. */
@@ -226,11 +228,7 @@ export async function createBranch(
 		exists: false,
 	});
 	const api =
-		options.api ??
-		createNeonApiFromOptions(
-			"createBranch",
-			options.apiKey ? { apiKey: options.apiKey } : {},
-		);
+		options.api ?? createNeonApiFromOptions("createBranch", options);
 	const { projectId, branchName } = options;
 
 	const branches = await api.listBranches(projectId);

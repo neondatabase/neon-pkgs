@@ -170,6 +170,7 @@ export const handler = async (props: CheckoutProps) => {
 	// a bogus `--env` path must stay harmless here too — same contract as before hooks
 	// existed. A genuine create with a bad `--env` still fails loudly, just later, from
 	// `createBranchFromPolicyOnCheckout`'s own (unconditional) load.
+	const shell = { ...process.env };
 	if (props.create && props.env) {
 		try {
 			loadEnvFileIntoProcess(props.env);
@@ -215,8 +216,16 @@ export const handler = async (props: CheckoutProps) => {
 	});
 	const orgRead = claimable ? undefined : resolveOrgId(props, projectId);
 	orgRead?.catch(() => undefined);
-	const { branchId, branchName, created, policyApplied, policyFailure } =
-		await resolveBranchId(props, projectId, { hooks, git, event, cwd });
+	const {
+		branchId,
+		branchName,
+		created,
+		policyApplied,
+		policyFailure,
+		fileEnv,
+	} = await resolveBranchId(props, projectId, { hooks, git, event, cwd });
+	// Only a policy create (including a prompted one) supplies a file for credentials.
+	const envSources = fileEnv ? [fileEnv, shell] : [shell];
 
 	const orgId = await (orgRead ?? resolveOrgId(props, projectId));
 
@@ -270,7 +279,7 @@ export const handler = async (props: CheckoutProps) => {
 
 	// Bundle `env pull` so the branch-first loop is just link + checkout: the branch you
 	// checked out is immediately usable for local dev. `--no-env-pull` opts out.
-	await autoPullEnvAfterPin(
+	const pulled = await autoPullEnvAfterPin(
 		{
 			...props,
 			projectId,
@@ -278,6 +287,7 @@ export const handler = async (props: CheckoutProps) => {
 			envPull: props.envPull,
 		},
 		{ branchId, branchName, usedDefault: false },
+		envSources,
 	);
 
 	// `checkout.after` / `create.after` hooks (Preview): run once the branch is pinned and env
@@ -287,12 +297,17 @@ export const handler = async (props: CheckoutProps) => {
 	// itself already succeeded.
 	const needsCreateAfter = created && hooks?.create?.after;
 	if (config && (hooks?.checkout?.after || needsCreateAfter)) {
-		const env = await resolveHookEnv(config, {
-			projectId,
-			branch: branchId,
-			...(props.apiKey ? { apiKey: props.apiKey } : {}),
-			...(props.apiHost ? { apiHost: props.apiHost } : {}),
-		});
+		const env = await resolveHookEnv(
+			config,
+			{
+				projectId,
+				branch: branchId,
+				...(props.apiKey ? { apiKey: props.apiKey } : {}),
+				...(props.apiHost ? { apiHost: props.apiHost } : {}),
+			},
+			pulled,
+			envSources,
+		);
 		if (env) {
 			const branch = await buildHookBranch({
 				apiClient: props.apiClient,
@@ -379,6 +394,7 @@ type ResolvedBranch = {
 	 * `policyFailure`). False for an existing branch or a bare create with no policy on disk.
 	 */
 	policyApplied: boolean;
+	fileEnv?: NodeJS.ProcessEnv;
 	/**
 	 * Why the policy did not fully apply to a branch this checkout created. The branch exists
 	 * (so it still gets pinned), but its settings diverge from `neon.ts` — the handler reports
@@ -516,13 +532,10 @@ const createCheckoutBranch = async (
 	});
 	if (fromPolicy) {
 		return {
-			branchId: fromPolicy.branchId,
+			...fromPolicy,
 			branchName: name,
 			created: true,
 			policyApplied: true,
-			...(fromPolicy.policyFailure
-				? { policyFailure: fromPolicy.policyFailure }
-				: {}),
 		};
 	}
 	return {
