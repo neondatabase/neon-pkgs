@@ -14,7 +14,6 @@ import {
 	defineConfig,
 	type HookBranch,
 	isPlatformError,
-	type LoadedConfig,
 	missingFunctionEnv,
 	packagesToStage,
 	previewGaWarningForConfig,
@@ -80,7 +79,7 @@ import {
 	readContextFile,
 } from "../context.js";
 import { canPrompt, isCi, isInteractiveTerminal } from "../env.js";
-import { loadEnvFileIntoProcess } from "../env_file.js";
+import { loadEnvFileWithSources } from "../env_file.js";
 import { envServiceKeys } from "../env_services.js";
 import { DetailedError } from "../errors.js";
 import {
@@ -1722,24 +1721,26 @@ const liveConfigView = async (opts: {
 	return { live, view: toNeonConfigView(resolved, live.preview) };
 };
 
-const loadEnvFileIfGiven = (env?: string): void => {
+const loadEnvFileIfGiven = (env?: string) => {
 	// Function env reads process.env when neon.ts is evaluated.
-	if (!env) return;
-	const applied = loadEnvFileIntoProcess(env);
+	if (!env) return [process.env];
+	const { applied, sources } = loadEnvFileWithSources(env);
 	log.debug(
 		"Loaded %d var(s) from %s into the environment: %s",
 		applied.length,
 		env,
 		applied.join(", "),
 	);
+	return sources;
 };
 
-const loadConfig = async (props: ConfigProps): Promise<LoadedConfig> => {
-	loadEnvFileIfGiven(props.env);
-	return await loadProjectConfig({
+const loadConfig = async (props: ConfigProps) => {
+	const envSources = loadEnvFileIfGiven(props.env);
+	const loaded = await loadProjectConfig({
 		contextFile: props.contextFile,
 		...(props.config ? { path: props.config } : {}),
 	});
+	return { ...loaded, envSources };
 };
 
 export const status = async (props: ConfigProps): Promise<void> => {
@@ -2037,7 +2038,7 @@ const warnDeprecatedPreviewOnCreate = async (
 };
 
 export const applyCmd = async (props: ConfigProps): Promise<void> => {
-	const { config, resolvedPath } = await loadConfig(props);
+	const { config, resolvedPath, envSources } = await loadConfig(props);
 	const branch = await resolveBranchRef(props);
 	announceTargetBranch(props, branch, "Applying to branch");
 	warnDeprecatedPreview(config, warningTargetFromResolved(branch));
@@ -2139,6 +2140,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 	const pulled = await autoPullEnvAfterPin(
 		{ ...props, envPull: props.envPull !== false },
 		branch,
+		envSources,
 	);
 
 	// `deploy.after` (Preview): runs once the apply has succeeded. Env is resolved in-memory
@@ -2155,6 +2157,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 				...(props.runtimeApi ? { api: props.runtimeApi } : {}),
 			},
 			pulled,
+			envSources,
 		);
 		if (env) {
 			await runDeployAfterHook({

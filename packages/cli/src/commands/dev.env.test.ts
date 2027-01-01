@@ -268,6 +268,27 @@ describe("neon dev's resolver context", () => {
 		expect(logged).toContain("env pull");
 	});
 
+	it.each([
+		[".env.staging", ".env.staging"],
+		["team's staging.env", "'team'\\''s staging.env'"],
+	])("points the refresh command at --env %s even beside .env", (env, quoted) => {
+		writeFileSync(join(cwd, ".env"), "DEV_A=default\n");
+		writeFileSync(join(cwd, env), "DEV_A=staging\n");
+		const context = devEnvContext({ ...props, env }, "br-1", cwd);
+		expect(context.env[0]?.DEV_A).toBe("staging");
+		const logged = captureStderr(() =>
+			reportDevCredential(
+				{
+					keys: ["AWS_SECRET_ACCESS_KEY"],
+					fresh: ["AWS_SECRET_ACCESS_KEY"],
+					created: [],
+				},
+				env,
+			),
+		);
+		expect(logged).toContain(`env pull --file ${quoted}\``);
+	});
+
 	it("says nothing when the credential was reused", () => {
 		expect(
 			captureStderr(() =>

@@ -8,7 +8,7 @@ import { isClaimableEnvTarget } from "../claimable/state.js";
 
 import { applyContext, contextBranch, readContextFile } from "../context.js";
 import { isInteractiveTerminal } from "../env.js";
-import { loadEnvFileIntoProcess } from "../env_file.js";
+import { loadEnvFileWithSources } from "../env_file.js";
 import { ProjectNotLinkedError } from "../errors.js";
 import { log } from "../log.js";
 import type { CommonProps } from "../types.js";
@@ -170,9 +170,10 @@ export const handler = async (props: CheckoutProps) => {
 	// a bogus `--env` path must stay harmless here too — same contract as before hooks
 	// existed. A genuine create with a bad `--env` still fails loudly, just later, from
 	// `createBranchFromPolicyOnCheckout`'s own (unconditional) load.
+	let envSources = [process.env];
 	if (props.create && props.env) {
 		try {
-			loadEnvFileIntoProcess(props.env);
+			envSources = loadEnvFileWithSources(props.env).sources;
 		} catch (err) {
 			log.debug(
 				"checkout: could not preload --env for hook discovery (continuing): %s",
@@ -278,6 +279,7 @@ export const handler = async (props: CheckoutProps) => {
 			envPull: props.envPull,
 		},
 		{ branchId, branchName, usedDefault: false },
+		envSources,
 	);
 
 	// `checkout.after` / `create.after` hooks (Preview): run once the branch is pinned and env
@@ -296,6 +298,7 @@ export const handler = async (props: CheckoutProps) => {
 				...(props.apiHost ? { apiHost: props.apiHost } : {}),
 			},
 			pulled,
+			envSources,
 		);
 		if (env) {
 			const branch = await buildHookBranch({

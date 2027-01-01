@@ -229,7 +229,7 @@ const runAfter = async (
  * other failure so the caller can skip the hook with a warning rather than crash.
  *
  * `pulled` is the env pull that ran before. The hook gets the credentials in the file it
- * wrote, else those in this process's env. After a failed pull none is created.
+ * wrote, else those in the --env file or the original shell. After a failed pull none is created.
  *
  * `config` is the same policy the checkout/deploy is already working from — it decides
  * which namespaces `fetchEnvKeys` resolves (an empty/default `Config` would resolve
@@ -239,6 +239,7 @@ export const resolveHookEnv = async (
 	config: Config,
 	options: FetchEnvKeysOptions,
 	pulled: AutoPullResult,
+	envSources: readonly NodeJS.ProcessEnv[],
 ): Promise<HookEnv | undefined> => {
 	const written = pulled.status === "written" ? pulled.files[0] : undefined;
 	try {
@@ -246,11 +247,9 @@ export const resolveHookEnv = async (
 			config,
 			{
 				...options,
-				saved: [
-					savedSecrets(
-						written ? readEnvFile(written.file) : process.env,
-					),
-				],
+				saved: written
+					? [savedSecrets(readEnvFile(written.file))]
+					: envSources.map(savedSecrets),
 				createCredentials: pulled.status !== "failed",
 				onCredentialError: (service, error) => {
 					log.warning(

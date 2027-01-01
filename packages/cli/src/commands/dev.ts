@@ -42,7 +42,7 @@ import type { CommonProps } from "../types.js";
 import { getCliName } from "../utils/cli_name.js";
 import { branchIdResolve } from "../utils/enrichers.js";
 import { bundleEntry } from "../utils/esbuild.js";
-import { envFlag } from "./config.js";
+import { envFlag, shellQuote } from "./config.js";
 
 type DevProps = CommonProps & {
 	source?: string;
@@ -162,12 +162,14 @@ export const devEnvContext = (
 /** Say when this run uses secrets that differ from the ones in the env file. */
 export const reportDevCredential = (
 	credential: CredentialOutcome | undefined,
+	envFile?: string,
 ) => {
 	if (!credential || credential.fresh.length === 0) return;
 	log.warning(
 		"Resolved credential secrets for this run (%s) without writing them to a file. " +
-			`Run \`${getCliName()} env pull\` to write them.`,
+			`Run \`${getCliName()} env pull%s\` to write them.`,
 		credential.fresh.join(", "),
+		envFile ? ` --file ${shellQuote(envFile)}` : "",
 	);
 };
 
@@ -280,7 +282,7 @@ const runSingleSource = async (
 	} = await resolveDevEnv(
 		devEnvContext(props, branchId, process.cwd(), shellEnv),
 	);
-	reportDevCredential(credential);
+	reportDevCredential(credential, props.env);
 
 	const match = await findConfigFunctionBySource(
 		process.cwd(),
@@ -355,7 +357,7 @@ const runFromConfig = async (
 	} = await resolveDevEnv(
 		devEnvContext(props, branchId, process.cwd(), shellEnv),
 	);
-	reportDevCredential(credential);
+	reportDevCredential(credential, props.env);
 
 	const units = await planFunctionsToUnits(
 		functions,

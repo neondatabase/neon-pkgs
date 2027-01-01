@@ -371,6 +371,8 @@ export const pull = async (
 		implyAiGateway?: boolean;
 		/** Bundled into `link` / `checkout`; see {@link implicitSecretServices}. */
 		bundled?: boolean;
+		/** Fallbacks after the pull targets, before merging --env into the shell. */
+		envSources?: readonly NodeJS.ProcessEnv[];
 		/** Skips the branch lookup when the caller resolved this same branch already. */
 		branch?: ResolvedBranchRef;
 	} = {},
@@ -445,7 +447,10 @@ export const pull = async (
 		...location,
 		projectId: props.projectId,
 		branchId,
-		env: [...targets.map((target) => target.env), process.env],
+		env: [
+			...targets.map((target) => target.env),
+			...(opts.envSources ?? [process.env]),
+		],
 		...(policy !== undefined ? { policy: policy?.config ?? null } : {}),
 		...(props.services !== undefined ? { services: props.services } : {}),
 		...(props.optionalServices !== undefined
@@ -880,6 +885,7 @@ export type AutoPullResult =
 export const autoPullEnvAfterPin = async (
 	props: EnvPullProps & { envPull: boolean },
 	branch?: ResolvedBranchRef,
+	envSources: readonly NodeJS.ProcessEnv[] = [process.env],
 ): Promise<AutoPullResult> => {
 	if (!props.envPull) {
 		log.info(chalk.dim(ENV_PULL_SKIPPED_HINT));
@@ -888,6 +894,7 @@ export const autoPullEnvAfterPin = async (
 	try {
 		return await pull(props, {
 			bundled: true,
+			envSources,
 			...(branch ? { branch } : {}),
 		});
 	} catch (err) {

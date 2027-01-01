@@ -332,8 +332,13 @@ const closingQuote = (
  * `process.env` entries are **not** overridden — an already-exported var wins over the
  * file, matching dotenv's default. Returns the keys that were applied.
  */
-export const loadEnvFileIntoProcess = (path: string): string[] => {
+export const loadEnvFileIntoProcess = (path: string): string[] =>
+	loadEnvFileWithSources(path).applied;
+
+/** Policy evaluation uses the merged env, but a credential must come from one source. */
+export const loadEnvFileWithSources = (path: string) => {
 	const parsed = readEnvFile(path);
+	const shell = { ...process.env };
 	const applied: string[] = [];
 	for (const [key, value] of Object.entries(parsed)) {
 		if (process.env[key] === undefined) {
@@ -341,7 +346,7 @@ export const loadEnvFileIntoProcess = (path: string): string[] => {
 			applied.push(key);
 		}
 	}
-	return applied;
+	return { applied, sources: [parsed, shell] };
 };
 
 /**

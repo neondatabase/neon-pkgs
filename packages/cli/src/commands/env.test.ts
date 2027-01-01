@@ -3150,7 +3150,7 @@ describe("the env of a deploy.after hook", () => {
 	let hookEnvs: HookEnv[];
 	const deploy = async (
 		api: FakeNeonApi,
-		opts: { envPull?: boolean; envFiles?: string[] } = {},
+		opts: { envPull?: boolean; envFiles?: string[]; env?: string } = {},
 	): Promise<string> => {
 		const config = join(cwd, "neon.ts");
 		writeFileSync(
@@ -3168,6 +3168,7 @@ describe("the env of a deploy.after hook", () => {
 			await applyCmd({
 				...baseProps(api, cwd),
 				config,
+				...(opts.env ? { env: opts.env } : {}),
 				envPull: opts.envPull ?? true,
 			});
 		});
@@ -3216,6 +3217,69 @@ describe("the env of a deploy.after hook", () => {
 		expect(hookEnvs[0]?.storage?.accessKeyId).toBe(issued.tokenId);
 		expect(hookEnvs[0]?.aiGateway?.apiKey).toBe(issued.apiToken);
 		expect(api.createCalls).toBe(1);
+	});
+
+	it.each([
+		{ envPull: true, complete: true },
+		{ envPull: false, complete: true },
+		{ envPull: true, complete: false },
+		{ envPull: false, complete: false },
+	])("keeps --env and shell pairs separate on a 409 (pull: $envPull, complete file: $complete)", async ({
+		envPull,
+		complete,
+	}) => {
+		const api = new DefaultCredsNeonApi();
+		const app = crypto.randomUUID();
+		const secret = crypto.randomUUID();
+		const fallback = await api.revealCredential(
+			PROJECT_ID,
+			BRANCH_ID,
+			STORAGE_DEFAULT_TOKEN_ID,
+		);
+		api.credentials.push({
+			...api.credentials[0]!,
+			tokenId: app,
+			tokenIdShort: app.slice(0, 12),
+			name: "app",
+		});
+		const reveal = api.revealCredential.bind(api);
+		api.revealCredential = async (...args) => {
+			if (args[2] === app)
+				throw new PlatformError(
+					ErrorCode.Conflict,
+					"secret unavailable",
+				);
+			return reveal(...args);
+		};
+		const env = join(cwd, ".env.staging");
+		writeFileSync(
+			env,
+			`AWS_ACCESS_KEY_ID=${app}\n${complete ? `AWS_SECRET_ACCESS_KEY=${secret}\n` : ""}`,
+		);
+		vi.stubEnv("AWS_ACCESS_KEY_ID", undefined);
+		vi.stubEnv("AWS_SECRET_ACCESS_KEY", crypto.randomUUID());
+		try {
+			await deploy(api, { envPull, env });
+		} finally {
+			vi.unstubAllEnvs();
+		}
+
+		const accessKeyId = complete ? app : fallback.tokenId;
+		const secretAccessKey = complete ? secret : fallback.s3SecretAccessKey;
+		expect(hookEnvs[0]?.storage).toMatchObject({
+			accessKeyId,
+			secretAccessKey,
+		});
+		const target = join(cwd, ".env.local");
+		if (envPull) {
+			expect(readEnvFile(target)).toMatchObject({
+				AWS_ACCESS_KEY_ID: accessKeyId,
+				AWS_SECRET_ACCESS_KEY: secretAccessKey,
+			});
+		} else {
+			expect(existsSync(target)).toBe(false);
+		}
+		expect(api.createCalls).toBe(0);
 	});
 
 	it("has the key in the process env when the pull is skipped", async () => {
